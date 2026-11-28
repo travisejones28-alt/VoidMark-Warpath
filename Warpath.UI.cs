@@ -220,16 +220,21 @@ namespace Warpath {
         public readonly TextBox Folder=Theme.TextBox(16,43,550);
         public readonly PurpleButton Browse=new PurpleButton(), Action=new PurpleButton(), EditCatalog=new PurpleButton(), Analytics=new PurpleButton();
         public readonly AddonList Addons=new AddonList();
-        public readonly Label FolderCheck,Status,Done,OwnerBadge,WowWarning,VersionLabel;
-        public readonly LinkLabel Check,OwnerLink,Lock;
+        public readonly Label FolderCheck,Status,Done,OwnerBadge,WowWarning,VersionLabel,SetupText,AddonTitle;
+        public readonly LinkLabel Check,OwnerLink,Lock,SetupChange;
+        // Steps 1 and 2 fold into one line (SetupCard) once the game and folder are set (3.12.0).
+        public readonly Card GameCard,FolderCard,AddonCard,SetupCard;
         public readonly Progress Progress=new Progress();
         readonly Timer pulse=new Timer();double phase;
         public MainWindow() {
             Text="VoidMark Warpath";ClientSize=new Size(760,900);
-            var gameCard=new Card {Location=new Point(22,206),Size=new Size(716,96)};
-            var folderCard=new Card {Location=new Point(22,312),Size=new Size(716,126)};
-            var addonCard=new Card {Location=new Point(22,448),Size=new Size(716,278)};
-            Controls.AddRange(new Control[]{gameCard,folderCard,addonCard});
+            var gameCard=GameCard=new Card {Location=new Point(22,206),Size=new Size(716,96)};
+            var folderCard=FolderCard=new Card {Location=new Point(22,312),Size=new Size(716,126)};
+            var addonCard=AddonCard=new Card {Location=new Point(22,448),Size=new Size(716,278)};
+            SetupCard=new Card {Location=new Point(22,206),Size=new Size(716,40),Visible=false};
+            Controls.AddRange(new Control[]{gameCard,folderCard,addonCard,SetupCard});
+            SetupText=Theme.Label("",14,7,250,26);SetupText.Font=new Font("Segoe UI",10,FontStyle.Bold);SetupText.ForeColor=Theme.Success;SetupCard.Controls.Add(SetupText);
+            SetupChange=Theme.Link("Change",270,7,80);SetupCard.Controls.Add(SetupChange);
             var title=Theme.Label("STEP 1 — PICK YOUR GAME",16,10,680,28);title.Font=Theme.Serif(14);title.ForeColor=Theme.Highlight;gameCard.Controls.Add(title);
             Game.Location=new Point(16,46);Game.Size=new Size(684,34);Game.Items.AddRange(new object[]{"WoW Forever","WoW Classic Era"});gameCard.Controls.Add(Game);
             title=Theme.Label("STEP 2 — FIND YOUR ADDONS FOLDER",16,10,680,28);title.Font=Theme.Serif(14);title.ForeColor=Theme.Highlight;folderCard.Controls.Add(title);
@@ -237,7 +242,7 @@ namespace Warpath {
             Browse.Text="Browse";Browse.SetBounds(574,38,128,40);folderCard.Controls.Add(Browse);
             FolderCheck=Theme.Label("",16,79,684,25);folderCard.Controls.Add(FolderCheck);
             WowWarning=Theme.Label("",16,101,684,23);WowWarning.ForeColor=Theme.Warning;folderCard.Controls.Add(WowWarning);
-            title=Theme.Label("STEP 3 — CHOOSE ADDONS",16,10,380,28);title.Font=Theme.Serif(14);title.ForeColor=Theme.Highlight;addonCard.Controls.Add(title);
+            title=AddonTitle=Theme.Label("STEP 3 — CHOOSE ADDONS",16,10,380,28);title.Font=Theme.Serif(14);title.ForeColor=Theme.Highlight;addonCard.Controls.Add(title);
             Check=Theme.Link("Check for updates",540,14,162);addonCard.Controls.Add(Check);
             Addons.SetBounds(8,43,700,230);addonCard.Controls.Add(Addons);
             // Footer/working area has enough room for a two-line completion message.
@@ -254,6 +259,14 @@ namespace Warpath {
             Analytics.Text="Analytics";Analytics.SetBounds(392,171,132,34);Analytics.Visible=false;Controls.Add(Analytics);
             pulse.Interval=50;pulse.Tick+=delegate{phase+=0.07;Action.Glow=(float)((Math.Sin(phase)+1)/2);if(Action.Enabled)Action.Invalidate();};pulse.Start();
             FormClosed+=delegate{pulse.Stop();pulse.Dispose();};
+        }
+        // compact: steps 1 and 2 shown as one line. reserve: height kept free under the addon list
+        // (the Kill Board card) in compact mode.
+        public void LayoutSetup(bool compact,int reserve) {
+            GameCard.Visible=!compact;FolderCard.Visible=!compact;SetupCard.Visible=compact;AddonTitle.Text=compact?"YOUR ADDONS":"STEP 3 — CHOOSE ADDONS";
+            if(compact){int top=254,bottom=726-Math.Max(0,Math.Min(300,reserve));AddonCard.SetBounds(22,top,716,bottom-top);}
+            else AddonCard.SetBounds(22,448,716,278);
+            Addons.Height=AddonCard.Height-48;
         }
         public void ShowOwner(bool value){ShowOwner(value,value);}
         // unlocked: this PC has owner access. ownerView: showing the owner's view (else what friends see).

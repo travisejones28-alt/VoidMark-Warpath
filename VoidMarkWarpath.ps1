@@ -90,6 +90,32 @@ try {
     $gearSimLink=[Warpath.Theme]::Link('⚔ Gear Sim',420,214,130);$gearSimLink.LinkColor=[Warpath.Theme]::Highlight;$gearSimLink.TextAlign='MiddleRight';$form.Controls.Add($gearSimLink);$gearSimLink.BringToFront()
     $backupLink=[Warpath.Theme]::Link('Saved-data backups',560,214,170);$backupLink.LinkColor=[Warpath.Theme]::Highlight;$backupLink.TextAlign='MiddleRight';$form.Controls.Add($backupLink);$backupLink.BringToFront()
     function Test-AddOnsPath([string]$Path){$Path.Trim().TrimEnd('\','/') -match '(?i)(^|[\\/])Interface[\\/]AddOns$'}
+    # Kill Board (3.12.0 beta): reads VoidMark Forever's saved kill history on this PC. Its code is
+    # compiled separately, so a problem there only hides the Kill Board.
+    # Beta: only shown on the owner's PC until it is opened to everyone ($killBoardForEveryone).
+    $script:setupOpen=$false;$script:killBoard=$null;$script:killBoardForEveryone=$false
+    $killBoardFile=Join-Path $root 'Warpath.KillBoard.cs'
+    if([IO.File]::Exists($killBoardFile)) {
+        try {
+            if(-not ('Warpath.KillBoard.Board' -as [type])){Add-Type -Path $killBoardFile -ReferencedAssemblies 'System.Windows.Forms','System.Drawing','System.Core' -ErrorAction Stop}
+            $script:killBoard=[Warpath.KillBoard.Board]::Attach($form)
+        } catch {Write-WarpathLog ('Kill Board: '+(Format-WarpathError $_));$script:killBoard=$null}
+    }
+    # Once the game and folder are set, steps 1 and 2 fold into one line ("Change" opens them again
+    # for this session) and the Kill Board card sits under the addon list (WoW Forever only).
+    function Update-SetupLayout {
+        try {
+            $folder=$form.Folder.Text.Trim()
+            $ready=(Test-AddOnsPath $folder) -and [IO.Directory]::Exists($folder)
+            if(-not $ready){$script:setupOpen=$true}
+            $compact=$ready -and -not $script:setupOpen
+            $showBoard=$compact -and ($null -ne $script:killBoard) -and ([string]$form.Game.SelectedItem -eq 'WoW Forever') -and ($script:killBoardForEveryone -or $script:ownerUnlocked)
+            $reserve=0;if($showBoard){$reserve=[Warpath.KillBoard.Board]::Reserve}
+            $form.SetupText.Text='✓  '+[string]$form.Game.SelectedItem+'  ·  AddOns folder set'
+            $form.LayoutSetup([bool]$compact,[int]$reserve)
+            if($null -ne $script:killBoard){$script:killBoard.SetFolder($folder);$script:killBoard.SetVisible([bool]$showBoard)}
+        } catch {Write-WarpathLog ('Layout: '+(Format-WarpathError $_))}
+    }
     function New-WarpathShortcut {
         try {
             $lnk=Join-Path ([Environment]::GetFolderPath('Desktop')) 'VoidMark Warpath.lnk'
@@ -149,6 +175,7 @@ try {
         if($form.Folder.Text.Trim().TrimEnd('\','/') -match '(?i)(^|[\\/])Interface[\\/]AddOns$') {
             $form.FolderCheck.Text='✓ Folder looks right';$form.FolderCheck.ForeColor=[Warpath.Theme]::Success
         }else{$form.FolderCheck.Text="⚠ This doesn't look like an AddOns folder (…\Interface\AddOns). You can still use it.";$form.FolderCheck.ForeColor=[Warpath.Theme]::Warning}
+        Update-SetupLayout
     }
     function Set-Busy([bool]$Value) {
         $script:busy=$Value
@@ -584,9 +611,10 @@ try {
         # The old game's folder has already been saved while typing/browsing.
         $paths[$script:lastGame]=$form.Folder.Text.Trim()
         $script:lastGame=[string]$form.Game.SelectedItem;$form.Folder.Text=[string]$paths[$script:lastGame]
-        Save-Settings;Refresh-Addons
+        Save-Settings;Refresh-Addons;Update-SetupLayout
         if($form.Visible){Check-Updates}
     })
+    $form.SetupChange.Add_LinkClicked({$script:setupOpen=$true;Update-SetupLayout})
     $form.Browse.Add_Click({
         $d=New-Object Windows.Forms.FolderBrowserDialog;$d.Description='Choose Interface\AddOns, or a throwaway folder for testing.'
         $d.SelectedPath=$form.Folder.Text.Trim()
@@ -655,7 +683,7 @@ try {
     $form.OwnerLink.Add_LinkClicked({
         if($script:ownerUnlocked -or [Warpath.OwnerGate]::Ask($form)){
             if(-not $script:ownerUnlocked){$script:ownerUnlocked=$true;Save-OwnerKey}
-            $script:ownerMode=$true;$form.ShowOwner($true,$true);Refresh-Addons;Check-Updates
+            $script:ownerMode=$true;$form.ShowOwner($true,$true);Refresh-Addons;Update-SetupLayout;Check-Updates
         }
     })
     # Switch between the owner view and exactly what friends see (public list, paused versions).

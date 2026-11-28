@@ -92,6 +92,31 @@ compiled the first time the Gear Sim opens, so a problem there never stops Warpa
 
 Tests: `pwsh -File tests\Sim-Tests.ps1` (or Windows PowerShell 5.1).
 
+## Kill Board (3.12.0 beta)
+
+Once your game and AddOns folder are set, steps 1 and 2 fold into one line
+(**✓ WoW Forever · AddOns folder set**). Click **Change** to open them again.
+
+For WoW Forever, a **Kill Board** card sits under the addon list: your kills this week, K/D,
+unique kills, best streak, favorite target and hot zone. **Open board ›** shows the full board in
+the same window: **This week / All time**, totals, one row per character (kills, unique, top zone,
+last kill) and highlights (longest streak, favorite target, best day, hot zone). **‹ Addons** goes back.
+
+- **Where the numbers come from:** the kill history VoidMark Forever already saves, read from
+  `WTF\Account\*\SavedVariables\VoidMarkForever.lua` for every account on this PC. Kills synced
+  between your two accounts are counted once. Nothing is written to WoW and nothing is uploaded.
+- **When it updates:** WoW writes saved data on `/reload` or log out. Warpath checks every 15 seconds
+  and whenever you open the board.
+- **Week:** resets Tuesday 15:00 UTC (the US weekly reset).
+- **Limits:** VoidMark keeps deaths for about two weeks and per WoW account (not per character), so
+  K/D is for this week only and per player, not per character. Kills from before VoidMark kept dates
+  count in the all-time total only.
+- **Beta:** shown only on the owner's PC for now. To open it to everyone, set
+  `$script:killBoardForEveryone=$true` in `VoidMarkWarpath.ps1`. A shared, cross-player board comes later.
+
+Code: `Warpath.KillBoard.cs` (reader, numbers and both views), compiled when Warpath opens; if it
+fails, only the Kill Board is hidden. Tests: `powershell -NoProfile -ExecutionPolicy Bypass -File tests\KillBoard-Tests.ps1`.
+
 ## Anonymous statistics
 
 Warpath 3.5.1+ sends **anonymous usage statistics** to the VoidMark developer. There is no
