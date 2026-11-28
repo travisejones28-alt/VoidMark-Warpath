@@ -111,8 +111,15 @@ try {
             $compact=$ready -and -not $script:setupOpen
             $showBoard=$compact -and ($null -ne $script:killBoard) -and ([string]$form.Game.SelectedItem -eq 'WoW Forever') -and ($script:killBoardForEveryone -or $script:ownerUnlocked)
             $reserve=0;if($showBoard){$reserve=[Warpath.KillBoard.Board]::Reserve}
-            $form.SetupText.Text='✓  '+[string]$form.Game.SelectedItem+'  ·  AddOns folder set'
+            $form.SetupText.Text='✓  '+[string]$form.Game.SelectedItem+'  ·  folder set'
             $form.LayoutSetup([bool]$compact,[int]$reserve)
+            # Gear Sim and backups links live on whichever top card is showing, so they draw on the
+            # card instead of a dark box from the window background.
+            $card=if($compact){$form.SetupCard}else{$form.GameCard}
+            foreach($pair in @(@($gearSimLink,398),@($backupLink,538))) {
+                if($pair[0].Parent -ne $card){$card.Controls.Add($pair[0])}
+                $pair[0].Location=New-Object Drawing.Point($pair[1],7);$pair[0].BringToFront()
+            }
             if($null -ne $script:killBoard){$script:killBoard.SetFolder($folder);$script:killBoard.SetVisible([bool]$showBoard)}
         } catch {Write-WarpathLog ('Layout: '+(Format-WarpathError $_))}
     }

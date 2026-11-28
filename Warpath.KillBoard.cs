@@ -430,6 +430,13 @@ namespace Warpath.KillBoard {
             return Stats.UnixToLocal(t).ToString("MMM d", CultureInfo.CurrentCulture);
         }
 
+        // VoidMark stores "First-Last"; show "First Last" like the addon does.
+        public static string Name(string n) {
+            if (string.IsNullOrEmpty(n)) return "";
+            int dash = n.IndexOf('-');
+            return dash > 0 ? n.Substring(0, dash) + " " + n.Substring(dash + 1) : n;
+        }
+
         public static string N(long n) { return n.ToString("#,0", CultureInfo.CurrentCulture); }
     }
 
@@ -493,7 +500,7 @@ namespace Warpath.KillBoard {
             // Highlights.
             var lines = new List<string[]>();
             lines.Add(new[] { "Best streak", st.BestStreak > 0 ? st.BestStreak + " in a row" : "—" });
-            lines.Add(new[] { "Favorite target", st.FavoriteTarget != "" ? st.FavoriteTarget + " (" + st.FavoriteTargetKills + ")" : "—" });
+            lines.Add(new[] { "Favorite target", st.FavoriteTarget != "" ? Look.Name(st.FavoriteTarget) + " (" + st.FavoriteTargetKills + ")" : "—" });
             lines.Add(new[] { "Hot zone", st.TopZone != "" ? st.TopZone + " (" + st.TopZoneKills + ")" : "—" });
             int y = 58;
             using (var label = new Font("Segoe UI", 9)) using (var value = new Font("Segoe UI", 10, FontStyle.Bold))
@@ -570,7 +577,7 @@ namespace Warpath.KillBoard {
                 for (int k = 0; k < rowsShown; k++) {
                     var c = st.Characters[k]; int y = table.Y + 28 + k * 30;
                     g.DrawLine(pen, table.X + 1, y, table.Right - 2, y);
-                    Look.Draw(g, (k + 1) + "  " + c.Name, name, new Rectangle(cx[0], y, cw[0], 30), Look.Text, TextFormatFlags.Left);
+                    Look.Draw(g, (k + 1) + "  " + Look.Name(c.Name), name, new Rectangle(cx[0], y, cw[0], 30), Look.Text, TextFormatFlags.Left);
                     Look.Draw(g, Look.N(c.Kills), name, new Rectangle(cx[1], y, cw[1], 30), Look.Highlight, TextFormatFlags.Right);
                     Look.Draw(g, Look.N(c.Unique), cell, new Rectangle(cx[2], y, cw[2], 30), Look.Text, TextFormatFlags.Right);
                     Look.Draw(g, c.TopZone, cell, new Rectangle(cx[3] + 14, y, cw[3] - 14, 30), Look.Text, TextFormatFlags.Left);
@@ -590,7 +597,7 @@ namespace Warpath.KillBoard {
             // Highlights.
             var cards = new List<string[]>();
             cards.Add(new[] { ShowWeek ? "LONGEST STREAK" : "LONGEST STREAK (LAST 2 WEEKS)", st.BestStreak > 0 ? st.BestStreak + " kills without dying" : "—" });
-            cards.Add(new[] { "FAVORITE TARGET", st.FavoriteTarget != "" ? st.FavoriteTarget + " · killed " + st.FavoriteTargetKills + " times" : "—" });
+            cards.Add(new[] { "FAVORITE TARGET", st.FavoriteTarget != "" ? Look.Name(st.FavoriteTarget) + " · killed " + st.FavoriteTargetKills + " times" : "—" });
             cards.Add(new[] { "BEST DAY", st.BestDay != "" ? st.BestDay + " · " + st.BestDayKills + " kills" : "—" });
             cards.Add(new[] { "HOT ZONE", st.TopZone != "" ? st.TopZone + " · " + st.TopZoneKills + " kills" : "—" });
             int hw = (Width - 32 - 8) / 2;

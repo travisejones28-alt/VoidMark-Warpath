@@ -233,7 +233,7 @@ namespace Warpath {
             var addonCard=AddonCard=new Card {Location=new Point(22,448),Size=new Size(716,278)};
             SetupCard=new Card {Location=new Point(22,206),Size=new Size(716,40),Visible=false};
             Controls.AddRange(new Control[]{gameCard,folderCard,addonCard,SetupCard});
-            SetupText=Theme.Label("",14,7,250,26);SetupText.Font=new Font("Segoe UI",10,FontStyle.Bold);SetupText.ForeColor=Theme.Success;SetupCard.Controls.Add(SetupText);
+            SetupText=Theme.Label("",14,7,250,26);SetupText.AutoSize=true;SetupText.Font=new Font("Segoe UI",10,FontStyle.Bold);SetupText.ForeColor=Theme.Success;SetupCard.Controls.Add(SetupText);
             SetupChange=Theme.Link("Change",270,7,80);SetupCard.Controls.Add(SetupChange);
             var title=Theme.Label("STEP 1 — PICK YOUR GAME",16,10,680,28);title.Font=Theme.Serif(14);title.ForeColor=Theme.Highlight;gameCard.Controls.Add(title);
             Game.Location=new Point(16,46);Game.Size=new Size(684,34);Game.Items.AddRange(new object[]{"WoW Forever","WoW Classic Era"});gameCard.Controls.Add(Game);
@@ -263,7 +263,7 @@ namespace Warpath {
         // compact: steps 1 and 2 shown as one line. reserve: height kept free under the addon list
         // (the Kill Board card) in compact mode.
         public void LayoutSetup(bool compact,int reserve) {
-            GameCard.Visible=!compact;FolderCard.Visible=!compact;SetupCard.Visible=compact;AddonTitle.Text=compact?"YOUR ADDONS":"STEP 3 — CHOOSE ADDONS";
+            GameCard.Visible=!compact;FolderCard.Visible=!compact;SetupCard.Visible=compact;SetupChange.Left=SetupText.Right+14;AddonTitle.Text=compact?"YOUR ADDONS":"STEP 3 — CHOOSE ADDONS";
             if(compact){int top=254,bottom=726-Math.Max(0,Math.Min(300,reserve));AddonCard.SetBounds(22,top,716,bottom-top);}
             else AddonCard.SetBounds(22,448,716,278);
             Addons.Height=AddonCard.Height-48;

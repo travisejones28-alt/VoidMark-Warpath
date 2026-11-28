@@ -92,10 +92,10 @@ compiled the first time the Gear Sim opens, so a problem there never stops Warpa
 
 Tests: `pwsh -File tests\Sim-Tests.ps1` (or Windows PowerShell 5.1).
 
-## Kill Board (3.12.0 beta)
+## Kill Board (3.12.0 beta, 3.12.1 fixes)
 
 Once your game and AddOns folder are set, steps 1 and 2 fold into one line
-(**✓ WoW Forever · AddOns folder set**). Click **Change** to open them again.
+(**✓ WoW Forever · folder set**). Click **Change** to open them again.
 
 For WoW Forever, a **Kill Board** card sits under the addon list: your kills this week, K/D,
 unique kills, best streak, favorite target and hot zone. **Open board ›** shows the full board in
