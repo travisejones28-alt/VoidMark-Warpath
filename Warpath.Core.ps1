@@ -460,8 +460,16 @@ function Update-WarpathApp([string]$Root,[string]$Expected,$Queue) {
 function Invoke-WarpathWorker([string]$Action,$Entries,[string]$Destination,$Queue,[bool]$Owner=$false,$Catalog=@(),[string]$Root='',[string]$Expected='') {
     $ErrorActionPreference='Stop';[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
     if($Action -eq 'selfupdate') {
-        try {Update-WarpathApp $Root $Expected $Queue;Send-WorkerEvent $Queue complete @{action=$Action;success=$true}}
-        catch {Write-WarpathLog (Format-WarpathError $_);Send-WorkerEvent $Queue error (Get-FriendlyError $_);Send-WorkerEvent $Queue complete @{action=$Action;success=$false}}
+        # Fire and forget: a slow GitHub or a dropped download is retried before giving up (3.14.2).
+        $lastError=$null
+        for($attempt=1;$attempt -le 3;$attempt++) {
+            try {Update-WarpathApp $Root $Expected $Queue;Send-WorkerEvent $Queue complete @{action=$Action;success=$true};return}
+            catch {
+                $lastError=$_;Write-WarpathLog ('App update try '+$attempt+': '+(Format-WarpathError $_))
+                if($attempt -lt 3){Send-WorkerEvent $Queue progress @{percent=5;text='GitHub was slow. Trying again…'};Start-Sleep -Seconds (10*$attempt)}
+            }
+        }
+        Send-WorkerEvent $Queue error (Get-FriendlyError $lastError);Send-WorkerEvent $Queue complete @{action=$Action;success=$false}
         return
     }
     if($Action -eq 'check') {
