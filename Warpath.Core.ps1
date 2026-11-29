@@ -424,7 +424,11 @@ function Update-WarpathApp([string]$Root,[string]$Expected,$Queue) {
     $stage=Join-Path $local ('stage-app-'+[guid]::NewGuid().ToString('N'));[IO.Directory]::CreateDirectory($stage)|Out-Null
     try {
         $zip=Join-Path $stage 'app.zip'
-        Get-WarpathZip ('https://github.com/'+$script:WarpathOwner+'/'+$script:WarpathAppRepo+'/archive/refs/heads/main.zip') $zip 'VoidMark Warpath' $Queue 0 1
+        # Download the exact newest commit: GitHub can serve a cached main.zip for a few minutes
+        # after a push, which made the update install the old version and ask again (3.14.1).
+        $appSha='';try{$appSha=Get-RemoteSha $script:WarpathAppRepo}catch{Write-WarpathLog ('App update sha: '+$_)}
+        $appZip=if($appSha){'https://github.com/'+$script:WarpathOwner+'/'+$script:WarpathAppRepo+'/archive/'+$appSha+'.zip'}else{'https://github.com/'+$script:WarpathOwner+'/'+$script:WarpathAppRepo+'/archive/refs/heads/main.zip'}
+        Get-WarpathZip $appZip $zip 'VoidMark Warpath' $Queue 0 1
         $source=(Expand-SafeArchive $zip (Join-Path $stage 'unpacked')).FullName
         foreach($name in $script:WarpathAppFiles){if(-not [IO.File]::Exists((Join-Path $source $name))){throw 'VMW_ARCHIVE'}}
         $got=([IO.File]::ReadAllText((Join-Path $source 'version.txt'))).Trim()
@@ -468,7 +472,7 @@ function Invoke-WarpathWorker([string]$Action,$Entries,[string]$Destination,$Que
             $live=@(ConvertFrom-PublicCatalog (Get-WarpathText ($script:WarpathRawBase+'public-catalog.json?v='+[DateTime]::UtcNow.Ticks)))
             Send-WorkerEvent $Queue catalog @{items=$live};$Catalog=$live
         } catch {Write-WarpathLog ('Live catalog: '+$_)}
-        try {Send-WorkerEvent $Queue appversion @{version=(Get-WarpathText ($script:WarpathRawBase+'version.txt')).Trim()}}
+        try {Send-WorkerEvent $Queue appversion @{version=(Get-WarpathText ($script:WarpathRawBase+'version.txt?v='+[DateTime]::UtcNow.Ticks)).Trim()}}
         catch {Write-WarpathLog ('App version: '+$_)}
         if(-not $Owner){$Entries=@($Entries | Where-Object {Test-PublicEntry $_ $Catalog})}
         foreach($entry in $Entries) {
