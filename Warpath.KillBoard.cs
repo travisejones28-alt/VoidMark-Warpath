@@ -811,7 +811,13 @@ namespace Warpath.KillBoard {
 
         // endpoint: the Warpath server (analytics-endpoint.txt); empty keeps the board on this PC only.
         // id: this Warpath's random install id. settingsFolder: where "I'm on the board" is remembered.
-        public void Configure(string serverUrl, string id, string settingsFolder) {
+        // Whether the player has said yes or no to being on the board (killboard.txt exists).
+        public bool HasChoice { get { try { return settingsPath != "" && File.Exists(settingsPath); } catch { return false; } } }
+
+        // shareByDefault: used until the player chooses (the owner's PC starts on the board; everyone
+        // else is off until they say yes).
+        public void Configure(string serverUrl, string id, string settingsFolder, bool shareByDefault) {
+            Sharing = shareByDefault;
             endpoint = (serverUrl ?? "").Trim().TrimEnd('/');
             if (!endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !endpoint.StartsWith("http://127.0.0.1:", StringComparison.Ordinal)) endpoint = "";
             installId = (id ?? "").Trim().ToLowerInvariant();

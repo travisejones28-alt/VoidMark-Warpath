@@ -92,7 +92,7 @@ compiled the first time the Gear Sim opens, so a problem there never stops Warpa
 
 Tests: `pwsh -File tests\Sim-Tests.ps1` (or Windows PowerShell 5.1).
 
-## Kill Board (3.12.0 beta; shared leaderboard 3.13.0)
+## Kill Board (3.12.0; shared leaderboard 3.13.0; live for everyone 3.14.0)
 
 Once your game and AddOns folder are set, steps 1 and 2 fold into one line
 (**✓ WoW Forever · folder set**). Click **Change** to open them again.
@@ -123,9 +123,10 @@ target, best day, hot zone). **‹ Addons** goes back.
 - **Week:** resets Tuesday 15:00 UTC (the US weekly reset).
 - **Limits:** VoidMark keeps deaths for about two weeks and per WoW account, so all-time has no K/D.
   Kills from before VoidMark kept dates count in your all-time total only.
-- **Beta:** shown only on the owner's PC for now. Before opening it to everyone
-  (`$script:killBoardForEveryone=$true` in `VoidMarkWarpath.ps1`), update the Privacy text and the
-  "Anonymous statistics" section below: the board sends a character name and kill numbers.
+- **Who's on it (3.14.0):** everyone with WoW Forever sees the board. The first time, Warpath asks
+  each player once whether to join (**Yes, put me on it / No, keep me off**); nothing is shared until
+  they say yes. The owner's PC is on it from the start. **Privacy** at the bottom shows whether
+  you're on it.
 - **Server:** the board needs the `0002_killboard.sql` migration and a deploy of the backend
   (see `backend/README.md`). Until then the board shows only you.
 
@@ -143,7 +144,8 @@ Warpath sends: a random install number made on your PC, Warpath's version, and f
 VoidMark addons only, the game, addon, version, whether it was installed or updated through
 Warpath (or already there), about one check-in a day, and, for addons that record it, when they
 were last loaded and used in game. **Never sent:** names, emails, characters, accounts, chat,
-gold, gameplay, IP addresses, Windows user or PC names, hardware ids or file paths. Statistics
+gold, gameplay, IP addresses, Windows user or PC names, hardware ids or file paths. (The Kill Board
+is separate and only shares a name and kill numbers for players who choose to join it.) Statistics
 never stop or slow an install or update; if the server is down they wait and are retried.
 The install number lives in `%APPDATA%\VoidMarkWarpath\analytics.json` and stays the same
 through Warpath updates. Updating from an older Warpath creates it automatically (no reinstall).

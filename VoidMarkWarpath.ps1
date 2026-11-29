@@ -92,8 +92,8 @@ try {
     function Test-AddOnsPath([string]$Path){$Path.Trim().TrimEnd('\','/') -match '(?i)(^|[\\/])Interface[\\/]AddOns$'}
     # Kill Board (3.12.0 beta): reads VoidMark Forever's saved kill history on this PC. Its code is
     # compiled separately, so a problem there only hides the Kill Board.
-    # Beta: only shown on the owner's PC until it is opened to everyone ($killBoardForEveryone).
-    $script:setupOpen=$false;$script:killBoard=$null;$script:killBoardForEveryone=$false
+    # Shown to everyone (3.14.0). Players choose once whether to be on the shared board.
+    $script:setupOpen=$false;$script:killBoard=$null;$script:killBoardForEveryone=$true
     $killBoardFile=Join-Path $root 'Warpath.KillBoard.cs'
     if([IO.File]::Exists($killBoardFile)) {
         try {
@@ -104,7 +104,7 @@ try {
             $boardEndpoint='';$endpointFile=Join-Path $root 'analytics-endpoint.txt'
             if([IO.File]::Exists($endpointFile)){$boardEndpoint=[IO.File]::ReadAllText($endpointFile).Trim()}
             $boardId=if($script:analytics){[string]$script:analytics.installId}else{''}
-            $script:killBoard.Configure($boardEndpoint,$boardId,(Join-Path $env:APPDATA 'VoidMarkWarpath'))
+            $script:killBoard.Configure($boardEndpoint,$boardId,(Join-Path $env:APPDATA 'VoidMarkWarpath'),[bool]$script:ownerUnlocked)
         } catch {Write-WarpathLog ('Kill Board: '+(Format-WarpathError $_));$script:killBoard=$null}
     }
     # Once the game and folder are set, steps 1 and 2 fold into one line ("Change" opens them again
@@ -273,7 +273,7 @@ try {
             "  • a random install number made on this PC`n  • Warpath's version`n"+
             "  • which VoidMark addons and versions you have, for Forever or Classic Era`n"+
             "  • when they were installed or updated, and (for addons that record it) when they were last used in game`n`n"+
-            "Never sent: your name, characters, account, chat, gold, gameplay, IP address, PC or Windows user name, or file paths.`n`n"+
+            "Never sent: your name, characters, account, chat, gold, gameplay, IP address, PC or Windows user name, or file paths. (The Kill Board is separate: you choose whether to join it.)`n`n"+
             "Details any time under Privacy at the bottom."),22,58,540,240)
         $d.Controls.Add($body)
         $ok=New-Object Warpath.PurpleButton;$ok.Text='OK';$ok.SetBounds(20,310,540,52);$ok.DialogResult='OK';$d.Controls.Add($ok)
@@ -284,8 +284,9 @@ try {
         if(-not $script:analytics){Show-WarpathNote "Anonymous statistics aren't available in this copy of Warpath. Nothing is being sent." 'Privacy';return}
         Show-WarpathNote ("Warpath sends anonymous statistics: a random install number, its version, and which VoidMark addons and versions you have "+
             "(installs, updates, a daily check-in, and for addons that record it, when they were last used in game). "+
-            "No names, characters, accounts, gameplay, IP addresses, PC names or file paths.`n`nYour install number: "+
-            $script:analytics.installId.Substring(0,8)+"… (random, made on this PC)") 'Privacy'
+            "No names, characters, accounts, gameplay, IP addresses, PC names or file paths.`n`n"+
+            "Kill Board: "+$(if($null -ne $script:killBoard -and $script:killBoard.Sharing){"you're on it, so your main character's name and your kill numbers (kills, unique kills, deaths, streak, top zone) are shared on the board. Turn it off on the board with I'm on the board."}else{"you're not on it; your kill numbers stay on this PC."})+
+            "`n`nYour install number: "+$script:analytics.installId.Substring(0,8)+"… (random, made on this PC)") 'Privacy'
     }
 
     # ---------------- Saved-data backups ----------------
@@ -732,6 +733,14 @@ try {
         # Statistics are always on. Tell the player once what is sent (also people who said No in 3.5.0).
         if($script:analytics -and $script:analytics.consent -ne 'on' -and -not $script:ownerUnlocked) {
             try{Show-AnalyticsNotice;Set-WarpathAnalyticsConsent $script:analytics $true}catch{Write-WarpathLog ('Statistics notice: '+$_)}
+        }
+        # Kill Board: ask once whether to join the shared board (the owner's PC is on it already).
+        if($null -ne $script:killBoard -and $script:killBoard.Visible -and -not $script:killBoard.HasChoice -and -not $script:ownerUnlocked) {
+            try {
+                $name=$script:killBoard.PlayerName;if(-not $name){$name='your main character'}
+                $join=Show-WarpathAsk ("New: the VoidMark Kill Board shows who has the most kills this week.`n`nJoin it? Warpath will share "+$name+"'s name and your kill numbers (kills, unique kills, deaths, streak, top zone). You can leave any time on the board.") 'Kill Board' 'Yes, put me on it' 'No, keep me off' $form
+                $script:killBoard.SetSharing([bool]$join)
+            } catch {Write-WarpathLog ('Kill Board ask: '+$_)}
         }
         Check-Updates
         [void](Start-BackupJob 'auto' $true)
