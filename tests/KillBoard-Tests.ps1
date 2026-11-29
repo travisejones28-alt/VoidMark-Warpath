@@ -76,6 +76,18 @@ Test-Case 'missing WoW folder shows nothing instead of failing; a half-written f
     $threw=$false;try{[void][Warpath.KillBoard.Lua]::ParseFile('X = { ["a"] = ')}catch{$threw=$true}
     Assert-Equal $true $threw 'truncated file'
 }
+Test-Case 'shared board answer: ranks, you, unknown deaths' {
+    $json='{"ok":true,"weekOf":"2026-11-24","players":{"week":3,"allTime":3},"week":[{"rank":1,"name":"Tytus Ironjaw","kills":300,"unique":120,"deaths":9,"streak":3,"zone":"Duskwood"},{"rank":2,"name":"Voidmark Soulreaver","kills":243,"unique":186,"deaths":18,"streak":161,"zone":"Duskwood"}],"allTime":[{"rank":1,"name":"Voidmark Soulreaver","kills":9000,"unique":5000,"deaths":null,"streak":161,"zone":""}],"me":{"week":{"rank":2,"name":"Voidmark Soulreaver","kills":243,"unique":186,"deaths":18,"streak":161,"zone":"Duskwood"},"allTime":{"rank":1,"name":"Voidmark Soulreaver","kills":9000,"unique":5000,"deaths":null,"streak":161,"zone":""}}}'
+    $b=[Warpath.KillBoard.SharedBoard]::FromJson($json)
+    Assert-Equal 3 $b.PlayersWeek 'players'
+    Assert-Equal 'Tytus Ironjaw' $b.Week[0].Name 'first'
+    Assert-Equal $false $b.Week[0].IsYou 'first is not you'
+    Assert-Equal $true $b.Week[1].IsYou 'you'
+    Assert-Equal '13.50' $b.Week[1].KD 'K/D'
+    Assert-Equal '—' $b.AllTime[0].KD 'no all-time deaths'
+    Assert-Equal 2 $b.MeWeek.Rank 'my rank'
+    Assert-Equal $null ([Warpath.KillBoard.SharedBoard]::FromJson('{"ok":false}')) 'error answer'
+}
 Write-Host ''
 if($script:failed.Count){Write-Host ($script:failed.Count.ToString()+' failed, '+$script:passed+' passed') -ForegroundColor Red;exit 1}
 Write-Host ('All '+$script:passed+' Kill Board tests passed') -ForegroundColor Green

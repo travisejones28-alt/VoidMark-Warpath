@@ -24,6 +24,7 @@ export const LIMITS = {
   globalPerMinute: 600,
   adminFailuresPerHour: 20,
   deletesPerInstallPerHour: 5,
+  killboardPostsPerInstallPerHour: 20,
 };
 
 export default {
@@ -52,6 +53,12 @@ export async function handle(request, env, now) {
   if (path === '/v1/installations/delete' && request.method === 'POST') {
     return deleteOwn(request, env, now);
   }
+  if (path === '/v1/killboard') {
+    if (request.method === 'POST') return killboardPost(request, env, now);
+    if (request.method === 'GET') return killboardGet(request, env, now, url.searchParams);
+    return json({ ok: false, error: 'method' }, 405);
+  }
+  if (path === '/v1/killboard/leave' && request.method === 'POST') return killboardLeave(request, env, now);
   if (path.startsWith('/v1/admin/')) {
     const auth = await checkAdmin(request, env, now);
     if (auth) return auth;
@@ -315,6 +322,7 @@ export async function deleteInstall(env, installId) {
     db.prepare('DELETE FROM daily_activity WHERE install_id = ?').bind(installId),
     db.prepare('DELETE FROM addon_installs WHERE install_id = ?').bind(installId),
     db.prepare('DELETE FROM installs WHERE install_id = ?').bind(installId),
+    db.prepare('DELETE FROM killboard WHERE install_id = ?').bind(installId),
     db.prepare("DELETE FROM rate_limits WHERE bucket LIKE ?").bind('i:' + installId + ':%'),
   ]);
 }
@@ -511,7 +519,148 @@ export async function applyRetention(env, now) {
   await db.batch([
     db.prepare('DELETE FROM events WHERE day < ?').bind(cutoff),
     db.prepare('DELETE FROM daily_activity WHERE day < ?').bind(cutoff),
+    db.prepare("DELETE FROM killboard WHERE period LIKE 'w:%' AND period < ?").bind('w:' + addDays(now, -120)),
     db.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(Math.floor(now.getTime() / 1000) - 2 * 86400),
   ]);
   return { cutoff, removedInstalls: stale.length };
+}
+
+// ---------------------------------------------------------------- kill board
+//
+// Warpath posts the player's own numbers (read from VoidMark Forever's saved data) and reads the
+// shared board. One row per Warpath install per period, so two WoW accounts on one PC are one
+// player. Public reads show names and numbers only; install ids never leave the server.
+
+const NAME_RE = /^[\p{L}][\p{L}' -]{0,38}[\p{L}]$/u;
+const ZONE_RE = /^[\p{L}\p{N}' :,.()-]{1,60}$/u;
+const BOARD_SIZE = 25;
+const MAX_COUNT = 1000000;
+
+// The US weekly reset: Tuesday 15:00 UTC. Returns the reset's UTC date, e.g. '2026-11-24'.
+export function weekStart(now) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 15, 0, 0));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() - 2 + 7) % 7));
+  if (d.getTime() > now.getTime()) d.setUTCDate(d.getUTCDate() - 7);
+  return isoDay(d);
+}
+
+function count(v, { nullable = false } = {}) {
+  if (nullable && (v === null || v === undefined)) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_COUNT) return undefined;
+  return n;
+}
+
+export function validateBoardStats(s) {
+  if (!s || typeof s !== 'object') return null;
+  const out = {
+    kills: count(s.kills),
+    unique: count(s.unique),
+    deaths: count(s.deaths, { nullable: true }),
+    streak: count(s.streak),
+    zone: null,
+  };
+  if ([out.kills, out.unique, out.deaths, out.streak].includes(undefined)) return null;
+  if (out.unique > out.kills || out.streak > out.kills) return null;
+  if (s.zone !== undefined && s.zone !== null && s.zone !== '') {
+    const z = String(s.zone).trim();
+    if (!ZONE_RE.test(z)) return null;
+    out.zone = z;
+  }
+  return out;
+}
+
+async function killboardPost(request, env, now) {
+  if (await ipLimited(request, env, now, 'board')) return json({ ok: false, error: 'rate_limited' }, 429, { 'retry-after': '60' });
+  const { body, error } = await readJson(request);
+  if (error) return json({ ok: false, error }, error === 'too_large' ? 413 : 400);
+  const installId = String(body.installId || '').toLowerCase();
+  if (!UUID_RE.test(installId)) return json({ ok: false, error: 'invalid_install_id' }, 400);
+  const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+  if (!NAME_RE.test(name)) return json({ ok: false, error: 'invalid_name' }, 400);
+  const week = validateBoardStats(body.week);
+  const all = validateBoardStats(body.allTime);
+  if (!week || !all) return json({ ok: false, error: 'invalid_stats' }, 400);
+  // The client says which week its numbers are for; only this week (or last week, for a
+  // late upload right after the reset) is accepted.
+  const current = weekStart(now);
+  const previous = weekStart(new Date(Date.parse(current + 'T15:00:00Z') - 1000));
+  const weekOf = String(body.weekOf || '');
+  if (weekOf !== current && weekOf !== previous) return json({ ok: false, error: 'invalid_week' }, 400);
+  if (await globalLimited(env, now)) return json({ ok: false, error: 'busy' }, 429, { 'retry-after': '60' });
+  const hour = Math.floor(now.getTime() / 3600000);
+  if ((await bump(env, 'k:' + installId + ':' + hour, hour * 3600)) > LIMITS.killboardPostsPerInstallPerHour) {
+    return json({ ok: false, error: 'rate_limited' }, 429, { 'retry-after': '3600' });
+  }
+  const at = now.toISOString();
+  const upsert = (period, s) =>
+    env.DB.prepare(
+      'INSERT INTO killboard (install_id, period, name, kills, unique_kills, deaths, best_streak, top_zone, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(install_id, period) DO UPDATE SET ' +
+        'name = excluded.name, kills = excluded.kills, unique_kills = excluded.unique_kills, deaths = excluded.deaths, ' +
+        'best_streak = excluded.best_streak, top_zone = excluded.top_zone, updated_at = excluded.updated_at'
+    ).bind(installId, period, name, s.kills, s.unique, s.deaths, s.streak, s.zone, at);
+  const stmts = [upsert('w:' + weekOf, week), upsert('all', all)];
+  // The name follows the player into older weeks too.
+  stmts.push(env.DB.prepare('UPDATE killboard SET name = ? WHERE install_id = ?').bind(name, installId));
+  await env.DB.batch(stmts);
+  return json({ ok: true, weekOf });
+}
+
+async function killboardLeave(request, env, now) {
+  if (await ipLimited(request, env, now, 'board')) return json({ ok: false, error: 'rate_limited' }, 429);
+  const { body, error } = await readJson(request);
+  if (error) return json({ ok: false, error }, 400);
+  const installId = String(body.installId || '').toLowerCase();
+  if (!UUID_RE.test(installId)) return json({ ok: false, error: 'invalid_install_id' }, 400);
+  await env.DB.prepare('DELETE FROM killboard WHERE install_id = ?').bind(installId).run();
+  return json({ ok: true, removed: true });
+}
+
+async function boardRows(env, period) {
+  const rows =
+    (
+      await env.DB.prepare(
+        'SELECT install_id, name, kills, unique_kills, deaths, best_streak, top_zone, updated_at FROM killboard ' +
+          'WHERE period = ? ORDER BY kills DESC, unique_kills DESC, updated_at ASC'
+      )
+        .bind(period)
+        .all()
+    ).results || [];
+  return rows.map((r, i) => ({ ...r, rank: i + 1 }));
+}
+
+function publicRow(r) {
+  return {
+    rank: r.rank,
+    name: r.name,
+    kills: r.kills,
+    unique: r.unique_kills,
+    deaths: r.deaths,
+    streak: r.best_streak,
+    zone: r.top_zone || '',
+    updated: r.updated_at,
+  };
+}
+
+async function killboardGet(request, env, now, params) {
+  if (await ipLimited(request, env, now, 'boardread')) return json({ ok: false, error: 'rate_limited' }, 429, { 'retry-after': '60' });
+  if (await globalLimited(env, now)) return json({ ok: false, error: 'busy' }, 429, { 'retry-after': '60' });
+  const week = weekStart(now);
+  const me = String(params.get('me') || '').toLowerCase();
+  const weekly = await boardRows(env, 'w:' + week);
+  const allTime = await boardRows(env, 'all');
+  const mine = (rows) => {
+    if (!UUID_RE.test(me)) return null;
+    const r = rows.find((x) => x.install_id === me);
+    return r ? publicRow(r) : null;
+  };
+  return json({
+    ok: true,
+    weekOf: week,
+    players: { week: weekly.length, allTime: allTime.length },
+    week: weekly.slice(0, BOARD_SIZE).map(publicRow),
+    allTime: allTime.slice(0, BOARD_SIZE).map(publicRow),
+    me: { week: mine(weekly), allTime: mine(allTime) },
+  });
 }

@@ -92,30 +92,46 @@ compiled the first time the Gear Sim opens, so a problem there never stops Warpa
 
 Tests: `pwsh -File tests\Sim-Tests.ps1` (or Windows PowerShell 5.1).
 
-## Kill Board (3.12.0 beta, 3.12.1 fixes)
+## Kill Board (3.12.0 beta; shared leaderboard 3.13.0)
 
 Once your game and AddOns folder are set, steps 1 and 2 fold into one line
 (**✓ WoW Forever · folder set**). Click **Change** to open them again.
 
-For WoW Forever, a **Kill Board** card sits under the addon list: your kills this week, K/D,
-unique kills, best streak, favorite target and hot zone. **Open board ›** shows the full board in
-the same window: **This week / All time**, totals, one row per character (kills, unique, top zone,
-last kill) and highlights (longest streak, favorite target, best day, hot zone). **‹ Addons** goes back.
+For WoW Forever, the **Kill Board** card sits under the addon list:
 
-- **Where the numbers come from:** the kill history VoidMark Forever already saves, read from
+- **Me this week** (left): your kills, K/D, unique kills, best streak and your place (**#3 of 5**).
+- **Leaderboard** (right): #1 (gold), #2 and #3 with their kills. If you're further down, your own
+  line is added under them.
+
+**Open board ›** shows the full board in the same window: **This week / All time**, your numbers
+(kills, unique, deaths, K/D, best streak), the top players (rank, kills with a bar against #1,
+unique, K/D, streak; #1 in gold, you highlighted), and your highlights (longest streak, favorite
+target, best day, hot zone). **‹ Addons** goes back.
+
+- **Your numbers** come from the kill history VoidMark Forever already saves, read from
   `WTF\Account\*\SavedVariables\VoidMarkForever.lua` for every account on this PC. Kills synced
-  between your two accounts are counted once. Nothing is written to WoW and nothing is uploaded.
-- **When it updates:** WoW writes saved data on `/reload` or log out. Warpath checks every 15 seconds
-  and whenever you open the board.
+  between your two accounts count once, and both accounts are one player. Nothing is written to WoW.
+- **The shared board:** Warpath sends your board name (the character with the most kills, e.g.
+  "Voidmark Soulreaver") and your kill numbers (kills, unique, deaths, best streak, top zone) for
+  this week and all time to the Warpath server, and reads the top 25. Your place is tied to this
+  Warpath's random install number; other players only see names and numbers.
+  **✓ I'm on the board** on the full board switches it off (your row is removed from the server)
+  and back on. It's remembered in `%APPDATA%\VoidMarkWarpath\killboard.txt`.
+- **When it updates:** WoW writes saved data on `/reload` or log out. Warpath checks every 15 seconds,
+  sends your numbers when they change, and reads the board about every 2 minutes and whenever you
+  open it. If the server can't be reached, the board shows only you.
 - **Week:** resets Tuesday 15:00 UTC (the US weekly reset).
-- **Limits:** VoidMark keeps deaths for about two weeks and per WoW account (not per character), so
-  K/D is for this week only and per player, not per character. Kills from before VoidMark kept dates
-  count in the all-time total only.
-- **Beta:** shown only on the owner's PC for now. To open it to everyone, set
-  `$script:killBoardForEveryone=$true` in `VoidMarkWarpath.ps1`. A shared, cross-player board comes later.
+- **Limits:** VoidMark keeps deaths for about two weeks and per WoW account, so all-time has no K/D.
+  Kills from before VoidMark kept dates count in your all-time total only.
+- **Beta:** shown only on the owner's PC for now. Before opening it to everyone
+  (`$script:killBoardForEveryone=$true` in `VoidMarkWarpath.ps1`), update the Privacy text and the
+  "Anonymous statistics" section below: the board sends a character name and kill numbers.
+- **Server:** the board needs the `0002_killboard.sql` migration and a deploy of the backend
+  (see `backend/README.md`). Until then the board shows only you.
 
-Code: `Warpath.KillBoard.cs` (reader, numbers and both views), compiled when Warpath opens; if it
-fails, only the Kill Board is hidden. Tests: `powershell -NoProfile -ExecutionPolicy Bypass -File tests\KillBoard-Tests.ps1`.
+Code: `Warpath.KillBoard.cs` (reader, numbers, server calls and both views), compiled when Warpath
+opens; if it fails, only the Kill Board is hidden. Tests:
+`powershell -NoProfile -ExecutionPolicy Bypass -File tests\KillBoard-Tests.ps1` and `cd backend; npm test`.
 
 ## Anonymous statistics
 

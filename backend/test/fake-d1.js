@@ -35,8 +35,9 @@ class Statement {
 export class FakeD1 {
   constructor() {
     this.db = new DatabaseSync(':memory:');
-    const schema = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8');
-    this.db.exec(schema);
+    for (const name of ['0001_init.sql', '0002_killboard.sql']) {
+      this.db.exec(readFileSync(new URL('../migrations/' + name, import.meta.url), 'utf8'));
+    }
   }
   prepare(sql) {
     return new Statement(this.db, sql);

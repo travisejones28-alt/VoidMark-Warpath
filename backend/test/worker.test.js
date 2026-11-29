@@ -269,3 +269,96 @@ test('unknown routes and wrong methods', async () => {
   assert.equal((await handle(new Request('https://a.example/v1/events'), e, NOW)).status, 405);
   assert.equal((await handle(new Request('https://a.example/v1/health'), e, NOW)).status, 200);
 });
+
+// ---------------------------------------------------------------- kill board
+
+const BOARD_NOW = new Date('2026-11-28T23:00:00Z'); // Saturday; the week began Tue 2026-11-24 15:00 UTC
+function boardPost(installId, name, kills, extra = {}) {
+  return {
+    installId,
+    name,
+    weekOf: '2026-11-24',
+    week: { kills, unique: Math.min(kills, 5), deaths: 2, streak: Math.min(kills, 3), zone: 'Duskwood' },
+    allTime: { kills: kills * 10, unique: Math.min(kills, 5), deaths: null, streak: Math.min(kills, 3), zone: "Zul'Gurub" },
+    ...extra,
+  };
+}
+async function postBoard(e, body, now = BOARD_NOW) {
+  const r = await handle(post('/v1/killboard', body), e, now);
+  return { status: r.status, body: await r.json() };
+}
+async function getBoard(e, me = '', now = BOARD_NOW) {
+  const r = await handle(get('/v1/killboard' + (me ? '?me=' + me : ''), null), e, now);
+  return { status: r.status, body: await r.json() };
+}
+
+test('kill board ranks players by kills and tells each player their own place', async () => {
+  const e = env();
+  const a = ID(), b = ID(), c = ID();
+  assert.equal((await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 243))).status, 200);
+  assert.equal((await postBoard(e, boardPost(b, 'Crone Forever', 131))).status, 200);
+  assert.equal((await postBoard(e, boardPost(c, 'Tytus Ironjaw', 300))).status, 200);
+  const r = await getBoard(e, b);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.weekOf, '2026-11-24');
+  assert.deepEqual(r.body.week.map((x) => [x.rank, x.name, x.kills]), [[1, 'Tytus Ironjaw', 300], [2, 'Voidmark Soulreaver', 243], [3, 'Crone Forever', 131]]);
+  assert.equal(r.body.me.week.rank, 3);
+  assert.equal(r.body.me.allTime.rank, 3);
+  assert.equal(r.body.allTime[0].kills, 3000);
+  assert.equal(r.body.allTime[0].deaths, null);
+  assert.equal(r.body.week[0].zone, 'Duskwood');
+  assert.equal(JSON.stringify(r.body).includes(a), false, 'install ids are never shown');
+});
+
+test('kill board: posting again updates the same row, and a new week starts empty', async () => {
+  const e = env();
+  const a = ID();
+  await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 10));
+  await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 12));
+  assert.equal(e.DB.count('killboard'), 2);
+  let r = await getBoard(e);
+  assert.equal(r.body.week[0].kills, 12);
+  const nextWeek = new Date('2026-12-01T16:00:00Z');
+  r = await getBoard(e, a, nextWeek);
+  assert.equal(r.body.weekOf, '2026-12-01');
+  assert.equal(r.body.week.length, 0);
+  assert.equal(r.body.allTime.length, 1);
+  // Right after the reset last week's numbers are still accepted, never older ones.
+  assert.equal((await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 13), nextWeek)).status, 200);
+  assert.equal((await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 13, { weekOf: '2026-11-17' }), nextWeek)).status, 400);
+});
+
+test('kill board rejects bad names and impossible numbers', async () => {
+  const e = env();
+  const a = ID();
+  for (const name of ['', 'x', '<script>', 'Voidmark Soulreaver Is Very Long Indeed For A Name']) {
+    assert.equal((await postBoard(e, boardPost(a, name, 5))).body.error, 'invalid_name', name);
+  }
+  assert.equal((await postBoard(e, boardPost('not-a-uuid', 'Voidmark Soulreaver', 5))).body.error, 'invalid_install_id');
+  const bad = boardPost(a, 'Voidmark Soulreaver', 5);
+  bad.week.unique = 9;
+  assert.equal((await postBoard(e, bad)).body.error, 'invalid_stats');
+  bad.week.unique = -1;
+  assert.equal((await postBoard(e, bad)).body.error, 'invalid_stats');
+  assert.equal((await postBoard(e, boardPost(a, 'Ashvéil Dawn', 5))).status, 200, 'accented names are fine');
+});
+
+test('kill board: leaving removes the player, and deleting an install removes its board rows', async () => {
+  const e = env();
+  const a = ID(), b = ID();
+  await postBoard(e, boardPost(a, 'Voidmark Soulreaver', 5));
+  await postBoard(e, boardPost(b, 'Crone Forever', 4));
+  let r = await handle(post('/v1/killboard/leave', { installId: a }), e, BOARD_NOW);
+  assert.equal(r.status, 200);
+  assert.equal(e.DB.count('killboard', 'install_id = ?', a), 0);
+  r = await handle(post('/v1/installations/delete', { installId: b }), e, BOARD_NOW);
+  assert.equal(e.DB.count('killboard'), 0);
+});
+
+test('kill board posts are rate limited per install', async () => {
+  const e = env();
+  const a = ID();
+  let last;
+  for (let i = 0; i <= LIMITS.killboardPostsPerInstallPerHour; i++) last = await postBoard(e, boardPost(a, 'Voidmark Soulreaver', i + 1));
+  assert.equal(last.status, 429);
+});

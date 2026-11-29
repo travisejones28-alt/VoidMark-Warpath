@@ -12,6 +12,9 @@ Workers plan this costs nothing at VoidMark's scale (free tier: 100,000 requests
 | `POST /v1/installations/delete` | Warpath (Privacy > Delete) | deletes everything for that installation id |
 | `GET /v1/admin/summary?game=&repo=&range=7\|30\|90\|all` | Owner (bearer token) | all dashboard numbers |
 | `DELETE /v1/admin/installations/<id>` | Owner (bearer token) | delete one installation |
+| `POST /v1/killboard` | Warpath Kill Board | a player's board name and kill numbers (this week + all time) |
+| `GET /v1/killboard?me=<install id>` | anyone (Warpath) | top 25 this week and all time, player counts, and your own place |
+| `POST /v1/killboard/leave` | Warpath ("I'm on the board" off) | removes that player's rows |
 | `GET /v1/health` | anyone | `{"ok":true}` |
 
 * **Dedup:** each event has a client-made id that is reused on retries; the database ignores repeats.
@@ -36,6 +39,17 @@ deliver the request and keeps aggregate, non-exportable request analytics. This 
 Workers Logs (`[observability] enabled = false`) and uses no Logpush, so no per-request logs with
 IPs or user agents are kept for this project. Don't enable Workers Logs, Logpush or `wrangler tail`
 for long periods if you want to keep it that way.
+
+## Kill Board update (Warpath 3.13.0)
+
+The Kill Board adds the `killboard` table. In this `backend` folder run once:
+
+1. `npm run db:migrate` (applies `migrations/0002_killboard.sql` to the remote database).
+2. `npm run deploy`.
+
+Stored per Warpath install and period (`w:<week>` or `all`): the board name, kills, unique kills,
+deaths, best streak, top zone and the update time. Weekly rows older than 120 days are removed by the
+daily job; deleting an installation removes its board rows too. Public reads never include install ids.
 
 ## Deploy (one time, about 10 minutes)
 

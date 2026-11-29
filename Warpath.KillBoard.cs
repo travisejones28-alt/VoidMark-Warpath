@@ -13,6 +13,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -327,6 +328,7 @@ namespace Warpath.KillBoard {
         }
 
         public static DateTime UnixToLocal(long t) { return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(t).ToLocalTime(); }
+        public static string UnixToUtcDate(long t) { return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(t).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
         public static long ToUnix(DateTime utc) { return (long)(utc.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; }
 
         // The weekly reset on US realms: Tuesday 15:00 UTC (8 AM Pacific in summer).
@@ -387,7 +389,23 @@ namespace Warpath.KillBoard {
             Raised = ColorTranslator.FromHtml("#1E1233"), Accent = ColorTranslator.FromHtml("#8B3DFF"), Hover = ColorTranslator.FromHtml("#A35CFF"),
             Highlight = ColorTranslator.FromHtml("#C77DFF"), Text = ColorTranslator.FromHtml("#F3E9FF"), Secondary = ColorTranslator.FromHtml("#B08CE6"),
             Muted = ColorTranslator.FromHtml("#9C88BF"), Border = ColorTranslator.FromHtml("#4B2A7A"), Line = ColorTranslator.FromHtml("#2A1A42"),
-            Gold = ColorTranslator.FromHtml("#E8C15A"), Warning = ColorTranslator.FromHtml("#FFC450");
+            Gold = ColorTranslator.FromHtml("#E8C15A"), Warning = ColorTranslator.FromHtml("#FFC450"),
+            GoldDark = ColorTranslator.FromHtml("#241A0E"), Silver = ColorTranslator.FromHtml("#C9CCD6"), Bronze = ColorTranslator.FromHtml("#D08A52");
+
+        // Rank badge: gold, silver, bronze, then purple.
+        public static void Badge(Graphics g, Rectangle r, int rank) {
+            Color fill = rank == 1 ? Gold : rank == 2 ? Silver : rank == 3 ? Bronze : Raised;
+            Box(g, r, fill, rank > 3 ? Border : Color.Empty, 5);
+            using (var f = new Font("Segoe UI", 9, FontStyle.Bold))
+                TextRenderer.DrawText(g, rank.ToString(CultureInfo.InvariantCulture), f, r, rank > 3 ? Text : Window,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+
+        public static void Bar(Graphics g, Rectangle r, float share) {
+            using (var back = new SolidBrush(Line)) g.FillRectangle(back, r);
+            int w = (int)Math.Round(r.Width * Math.Max(0f, Math.Min(1f, share)));
+            if (w > 0) using (var fill = new SolidBrush(Accent)) g.FillRectangle(fill, r.X, r.Y, w, r.Height);
+        }
 
         static string serifName;
         public static Font Serif(float size) {
@@ -461,6 +479,125 @@ namespace Warpath.KillBoard {
         }
     }
 
+    // ---------------------------------------------------------------- shared board
+
+    // One player on the shared board (or just you, when the board can't be reached).
+    public class Entry {
+        public int Rank, Kills, Unique, Streak, Deaths = -1; // -1 = deaths not known
+        public string Name = "", Zone = "";
+        public bool IsYou;
+        public string KD {
+            get {
+                if (Deaths < 0) return "—";
+                if (Deaths == 0) return Kills == 0 ? "—" : Kills.ToString(CultureInfo.InvariantCulture) + ".00";
+                return ((double)Kills / Deaths).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
+    public class SharedBoard {
+        public string WeekOf = "";
+        public int PlayersWeek, PlayersAll;
+        public readonly List<Entry> Week = new List<Entry>(), AllTime = new List<Entry>();
+        public Entry MeWeek, MeAll;
+        public DateTime FetchedAt;
+
+        public static SharedBoard FromJson(string text) {
+            var root = Json.Parse(text) as Dictionary<string, object>;
+            if (root == null || !(root.ContainsKey("ok") && root["ok"] is bool && (bool)root["ok"])) return null;
+            var b = new SharedBoard { FetchedAt = DateTime.Now };
+            object v;
+            if (root.TryGetValue("weekOf", out v) && v is string) b.WeekOf = (string)v;
+            var players = root.TryGetValue("players", out v) ? v as Dictionary<string, object> : null;
+            if (players != null) { b.PlayersWeek = Int(players, "week"); b.PlayersAll = Int(players, "allTime"); }
+            Rows(root, "week", b.Week); Rows(root, "allTime", b.AllTime);
+            var me = root.TryGetValue("me", out v) ? v as Dictionary<string, object> : null;
+            if (me != null) { b.MeWeek = Row(me.ContainsKey("week") ? me["week"] : null); b.MeAll = Row(me.ContainsKey("allTime") ? me["allTime"] : null); }
+            if (b.MeWeek != null) b.MeWeek.IsYou = true;
+            if (b.MeAll != null) b.MeAll.IsYou = true;
+            foreach (var e in b.Week) if (b.MeWeek != null && e.Rank == b.MeWeek.Rank) e.IsYou = true;
+            foreach (var e in b.AllTime) if (b.MeAll != null && e.Rank == b.MeAll.Rank) e.IsYou = true;
+            return b;
+        }
+        static int Int(Dictionary<string, object> d, string key) { object v; return d.TryGetValue(key, out v) && v is double ? (int)(double)v : 0; }
+        static void Rows(Dictionary<string, object> root, string key, List<Entry> into) {
+            object v; var list = root.TryGetValue(key, out v) ? v as List<object> : null;
+            if (list == null) return;
+            foreach (var item in list) { var e = Row(item); if (e != null) into.Add(e); }
+        }
+        static Entry Row(object o) {
+            var d = o as Dictionary<string, object>;
+            if (d == null) return null;
+            object v;
+            var e = new Entry { Rank = Int(d, "rank"), Kills = Int(d, "kills"), Unique = Int(d, "unique"), Streak = Int(d, "streak") };
+            if (d.TryGetValue("deaths", out v) && v is double) e.Deaths = (int)(double)v;
+            if (d.TryGetValue("name", out v) && v is string) e.Name = (string)v;
+            if (d.TryGetValue("zone", out v) && v is string) e.Zone = (string)v;
+            return e;
+        }
+    }
+
+    // Enough JSON for the board: objects, arrays, strings, numbers, true/false/null.
+    public static class Json {
+        public static object Parse(string text) { int i = 0; var v = Value(text ?? "", ref i); return v; }
+        static void Ws(string s, ref int i) { while (i < s.Length && char.IsWhiteSpace(s[i])) i++; }
+        static object Value(string s, ref int i) {
+            Ws(s, ref i);
+            if (i >= s.Length) throw new FormatException("json");
+            char c = s[i];
+            if (c == '{') {
+                i++; var d = new Dictionary<string, object>();
+                Ws(s, ref i); if (i < s.Length && s[i] == '}') { i++; return d; }
+                while (true) {
+                    Ws(s, ref i); var k = Value(s, ref i) as string; if (k == null) throw new FormatException("json key");
+                    Ws(s, ref i); if (i >= s.Length || s[i++] != ':') throw new FormatException("json :");
+                    d[k] = Value(s, ref i); Ws(s, ref i);
+                    if (i < s.Length && s[i] == ',') { i++; continue; }
+                    if (i < s.Length && s[i] == '}') { i++; return d; }
+                    throw new FormatException("json }");
+                }
+            }
+            if (c == '[') {
+                i++; var l = new List<object>();
+                Ws(s, ref i); if (i < s.Length && s[i] == ']') { i++; return l; }
+                while (true) {
+                    l.Add(Value(s, ref i)); Ws(s, ref i);
+                    if (i < s.Length && s[i] == ',') { i++; continue; }
+                    if (i < s.Length && s[i] == ']') { i++; return l; }
+                    throw new FormatException("json ]");
+                }
+            }
+            if (c == '"') {
+                i++; var sb = new StringBuilder();
+                while (i < s.Length && s[i] != '"') {
+                    if (s[i] == '\\' && i + 1 < s.Length) {
+                        char e = s[i + 1]; i += 2;
+                        if (e == 'u' && i + 4 <= s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i, 4), 16)); i += 4; }
+                        else sb.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e);
+                    } else sb.Append(s[i++]);
+                }
+                i++; return sb.ToString();
+            }
+            if (s.Length - i >= 4 && string.CompareOrdinal(s, i, "true", 0, 4) == 0) { i += 4; return true; }
+            if (s.Length - i >= 5 && string.CompareOrdinal(s, i, "false", 0, 5) == 0) { i += 5; return false; }
+            if (s.Length - i >= 4 && string.CompareOrdinal(s, i, "null", 0, 4) == 0) { i += 4; return null; }
+            int start = i;
+            while (i < s.Length && "+-0123456789.eE".IndexOf(s[i]) >= 0) i++;
+            double d2;
+            if (i == start || !double.TryParse(s.Substring(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out d2)) throw new FormatException("json value");
+            return d2;
+        }
+        public static string Quote(string v) {
+            var sb = new StringBuilder("\"");
+            foreach (char c in v ?? "") {
+                if (c == '"' || c == '\\') sb.Append('\\').Append(c);
+                else if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                else sb.Append(c);
+            }
+            return sb.Append('"').ToString();
+        }
+    }
+
     // ---------------------------------------------------------------- the small card
 
     public class KillCard : Panel {
@@ -476,7 +613,7 @@ namespace Warpath.KillBoard {
             var g = e.Graphics;
             Look.Box(g, new Rectangle(0, 0, Width, Height), Color.FromArgb(235, Look.Panel), Look.Border, 8);
             using (var title = Look.Serif(13)) Look.Draw(g, "KILL BOARD", title, new Rectangle(16, 12, 150, 28), Look.Highlight, TextFormatFlags.Left);
-            using (var small = new Font("Segoe UI", 9)) Look.Draw(g, "This week · resets Tuesday · your characters", small, new Rectangle(166, 13, 400, 28), Look.Muted, TextFormatFlags.Left);
+            using (var small = new Font("Segoe UI", 9)) Look.Draw(g, "This week · resets Tuesday", small, new Rectangle(166, 13, 300, 28), Look.Muted, TextFormatFlags.Left);
             var st = board.Week;
             string message = board.Message;
             if (message == null && st == null) message = "Reading your VoidMark data…";
@@ -485,30 +622,40 @@ namespace Warpath.KillBoard {
                     TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
                 return;
             }
-            // You this week.
-            var you = new Rectangle(16, 54, 200, Height - 70);
-            Look.Box(g, you, Look.Raised, Color.Empty, 8);
-            using (var tiny = new Font("Segoe UI", 8, FontStyle.Bold)) Look.Draw(g, "YOU THIS WEEK", tiny, new Rectangle(you.X + 12, you.Y + 8, 180, 18), Look.Secondary, TextFormatFlags.Left);
+            // Me this week.
+            var me = new Rectangle(16, 52, 236, Height - 66);
+            Look.Box(g, me, Look.Raised, Look.Accent, 8);
+            using (var tiny = new Font("Segoe UI", 8, FontStyle.Bold)) Look.Draw(g, "ME THIS WEEK", tiny, new Rectangle(me.X + 12, me.Y + 6, 120, 18), Look.Secondary, TextFormatFlags.Left);
+            var mine = board.Me(true);
+            using (var rank = new Font("Segoe UI", 9, FontStyle.Bold))
+                Look.Draw(g, mine != null && mine.Rank > 0 ? "#" + mine.Rank + " of " + board.Players(true) : "", rank, new Rectangle(me.Right - 112, me.Y + 6, 100, 18), Look.Gold, TextFormatFlags.Right);
             using (var big = new Font("Segoe UI", 22, FontStyle.Bold)) using (var f = new Font("Segoe UI", 10)) {
                 string count = Look.N(st.Kills);
                 int w = TextRenderer.MeasureText(g, count, big, new Size(200, 40), TextFormatFlags.NoPadding).Width;
-                Look.Draw(g, count, big, new Rectangle(you.X + 12, you.Y + 26, w + 8, 40), Look.Text, TextFormatFlags.Left | TextFormatFlags.NoPadding);
-                Look.Draw(g, st.Kills == 1 ? "kill" : "kills", f, new Rectangle(you.X + 18 + w, you.Y + 38, 70, 24), Look.Muted, TextFormatFlags.Left);
+                Look.Draw(g, count, big, new Rectangle(me.X + 12, me.Y + 24, w + 8, 40), Look.Text, TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                Look.Draw(g, st.Kills == 1 ? "kill" : "kills", f, new Rectangle(me.X + 18 + w, me.Y + 36, 70, 24), Look.Muted, TextFormatFlags.Left);
             }
-            using (var f = new Font("Segoe UI", 9)) Look.Draw(g, "K/D " + st.KD + " · " + Look.N(st.Unique) + " unique", f, new Rectangle(you.X + 12, you.Y + 68, 184, 20), Look.Text, TextFormatFlags.Left);
+            using (var f = new Font("Segoe UI", 9)) Look.Draw(g, "K/D " + st.KD + " · " + Look.N(st.Unique) + " unique · streak " + Look.N(st.BestStreak), f, new Rectangle(me.X + 12, me.Y + 68, me.Width - 20, 20), Look.Text, TextFormatFlags.Left);
 
-            // Highlights.
-            var lines = new List<string[]>();
-            lines.Add(new[] { "Best streak", st.BestStreak > 0 ? st.BestStreak + " in a row" : "—" });
-            lines.Add(new[] { "Favorite target", st.FavoriteTarget != "" ? Look.Name(st.FavoriteTarget) + " (" + st.FavoriteTargetKills + ")" : "—" });
-            lines.Add(new[] { "Hot zone", st.TopZone != "" ? st.TopZone + " (" + st.TopZoneKills + ")" : "—" });
-            int y = 58;
-            using (var label = new Font("Segoe UI", 9)) using (var value = new Font("Segoe UI", 10, FontStyle.Bold))
-                foreach (var l in lines) {
-                    Look.Draw(g, l[0], label, new Rectangle(236, y, 120, 26), Look.Muted, TextFormatFlags.Left);
-                    Look.Draw(g, l[1], value, new Rectangle(356, y, Width - 372, 26), Look.Text, TextFormatFlags.Left);
-                    y += 30;
+            // Leaderboard: #1, #2, #3 (and you, if you're further down).
+            int x = me.Right + 16, w2 = Width - 16 - x;
+            var rows = board.Leaders(true);
+            using (var tiny = new Font("Segoe UI", 8, FontStyle.Bold)) Look.Draw(g, "LEADERBOARD", tiny, new Rectangle(x, 50, 200, 18), Look.Secondary, TextFormatFlags.Left);
+            var show = rows.Take(3).ToList();
+            if (mine != null && mine.Rank > 3) show.Add(mine);
+            int y = 70, rowH = show.Count > 3 ? 21 : 27;
+            using (var name = new Font("Segoe UI", 10, FontStyle.Bold)) using (var f = new Font("Segoe UI", 9)) {
+                for (int k = 0; k < show.Count; k++) {
+                    var r = show[k];
+                    var line = new Rectangle(x - 6, y - 2, w2 + 6, rowH);
+                    if (r.IsYou) Look.Box(g, line, Look.Raised, Color.Empty, 5);
+                    Look.Badge(g, new Rectangle(x, y + (rowH - 22) / 2 - 1, 26, 20), r.Rank);
+                    Look.Draw(g, Look.Name(r.Name) + (r.IsYou ? "  (you)" : ""), name, new Rectangle(x + 34, y - 2, w2 - 110, rowH), r.Rank == 1 ? Look.Gold : Look.Text, TextFormatFlags.Left);
+                    Look.Draw(g, Look.N(r.Kills) + " kills", f, new Rectangle(x + w2 - 80, y - 2, 74, rowH), Look.Highlight, TextFormatFlags.Right);
+                    y += rowH + 2;
                 }
+                if (show.Count == 0) Look.Draw(g, "No one on the board yet this week.", f, new Rectangle(x, y, w2, 24), Look.Muted, TextFormatFlags.Left);
+            }
         }
     }
 
@@ -517,28 +664,36 @@ namespace Warpath.KillBoard {
     public class BoardPanel : Panel {
         readonly Board board;
         readonly FlatButton back = new FlatButton("‹ Addons"), week = new FlatButton("This week"), all = new FlatButton("All time");
+        public readonly FlatButton Share = new FlatButton("");
         public bool ShowWeek = true;
         public BoardPanel(Board b) {
             board = b; DoubleBuffered = true; BackColor = Look.Window;
             back.SetBounds(16, 12, 104, 34); back.Click += delegate { board.ShowBoard(false); };
             week.SetBounds(484, 12, 104, 34); week.Click += delegate { ShowWeek = true; Sync(); };
             all.SetBounds(596, 12, 104, 34); all.Click += delegate { ShowWeek = false; Sync(); };
-            Controls.AddRange(new Control[] { back, week, all });
+            Share.SetBounds(540, 50, 160, 28); Share.Font = new Font("Segoe UI", 9, FontStyle.Bold);
+            Share.Click += delegate { board.SetSharing(!board.Sharing); };
+            Controls.AddRange(new Control[] { back, week, all, Share });
             Sync();
         }
-        void Sync() { week.Selected = ShowWeek; all.Selected = !ShowWeek; week.Invalidate(); all.Invalidate(); Invalidate(); }
+        public void Sync() {
+            week.Selected = ShowWeek; all.Selected = !ShowWeek;
+            Share.Text = board.Sharing ? "✓ I'm on the board" : "Hidden from the board";
+            week.Invalidate(); all.Invalidate(); Share.Invalidate(); Invalidate();
+        }
 
         protected override void OnPaint(PaintEventArgs e) {
             var g = e.Graphics;
             Look.Box(g, new Rectangle(0, 0, Width, Height), Color.FromArgb(245, Look.Panel), Look.Border, 8);
             using (var title = Look.Serif(16)) Look.Draw(g, "Kill Board", title, new Rectangle(132, 12, 300, 34), Look.Text, TextFormatFlags.Left);
             var st = ShowWeek ? board.Week : board.AllTime;
+            var mine = board.Me(ShowWeek);
             using (var small = new Font("Segoe UI", 9)) {
                 string period = ShowWeek
                     ? "Week of " + Stats.UnixToLocal(st == null ? 0 : st.Start).ToString("MMM d", CultureInfo.CurrentCulture) + " · resets Tuesday"
                     : "All time";
-                string updated = board.Data == null ? "" : " · updated " + board.Data.LoadedAt.ToString("t", CultureInfo.CurrentCulture) + " (reads again after you /reload or log out)";
-                Look.Draw(g, period + updated, small, new Rectangle(18, 54, Width - 36, 22), Look.Muted, TextFormatFlags.Left);
+                if (mine != null && mine.Rank > 0) period += " · you're #" + mine.Rank + " of " + board.Players(ShowWeek);
+                Look.Draw(g, period, small, new Rectangle(18, 52, 510, 24), Look.Muted, TextFormatFlags.Left);
             }
             if (board.Message != null || st == null) {
                 using (var f = new Font("Segoe UI", 11)) TextRenderer.DrawText(g, board.Message ?? "Reading your VoidMark data…", f, new Rectangle(30, 120, Width - 60, 200), Look.Secondary,
@@ -546,9 +701,9 @@ namespace Warpath.KillBoard {
                 return;
             }
 
-            // Summary tiles.
+            // Me.
             var tiles = new List<string[]>();
-            tiles.Add(new[] { "KILLS", Look.N(ShowWeek ? st.Kills : st.TotalKills) });
+            tiles.Add(new[] { ShowWeek ? "MY KILLS" : "MY KILLS (ALL)", Look.N(ShowWeek ? st.Kills : st.TotalKills) });
             tiles.Add(new[] { "UNIQUE", Look.N(st.Unique) });
             tiles.Add(new[] { "DEATHS", st.DeathsKnown ? Look.N(st.Deaths) : "—" });
             tiles.Add(new[] { "K/D", st.KD });
@@ -556,63 +711,65 @@ namespace Warpath.KillBoard {
             int tw = (Width - 32 - 4 * 8) / 5;
             using (var label = new Font("Segoe UI", 8, FontStyle.Bold)) using (var value = new Font("Segoe UI", 17, FontStyle.Bold))
                 for (int k = 0; k < tiles.Count; k++) {
-                    var r = new Rectangle(16 + k * (tw + 8), 82, tw, 62);
-                    Look.Box(g, r, Look.Raised, Color.Empty, 7);
-                    Look.Draw(g, tiles[k][0], label, new Rectangle(r.X + 10, r.Y + 6, r.Width - 16, 16), Look.Secondary, TextFormatFlags.Left);
-                    Look.Draw(g, tiles[k][1], value, new Rectangle(r.X + 8, r.Y + 22, r.Width - 12, 36), k == 3 ? Look.Highlight : Look.Text, TextFormatFlags.Left);
+                    var r = new Rectangle(16 + k * (tw + 8), 84, tw, 60);
+                    Look.Box(g, r, Look.Raised, k == 0 ? Look.Accent : Color.Empty, 7);
+                    Look.Draw(g, tiles[k][0], label, new Rectangle(r.X + 10, r.Y + 5, r.Width - 16, 16), Look.Secondary, TextFormatFlags.Left);
+                    Look.Draw(g, tiles[k][1], value, new Rectangle(r.X + 8, r.Y + 21, r.Width - 12, 36), k == 3 ? Look.Highlight : Look.Text, TextFormatFlags.Left);
                 }
 
-            // Characters.
-            var table = new Rectangle(16, 156, Width - 32, 212);
+            // Leaderboard.
+            var table = new Rectangle(16, 154, Width - 32, 256);
             Look.Box(g, table, Look.Window, Look.Line, 7);
-            int[] cx = { table.X + 12, table.X + 250, table.X + 330, table.X + 410, table.X + 590 };
-            int[] cw = { 230, 70, 70, 172, table.Right - 12 - (table.X + 590) };
+            int[] cx = { table.X + 10, table.X + 46, table.X + 300, table.X + 476, table.X + 540, table.X + 610 };
+            int[] cw = { 30, 248, 170, 58, 60, table.Right - 10 - (table.X + 610) };
             using (var head = new Font("Segoe UI", 8, FontStyle.Bold)) {
-                string[] heads = { "CHARACTER", "KILLS", "UNIQUE", "TOP ZONE", "LAST KILL" };
+                string[] heads = { "#", "PLAYER", "KILLS", "UNIQUE", "K/D", "STREAK" };
                 for (int k = 0; k < heads.Length; k++)
-                    Look.Draw(g, heads[k], head, new Rectangle(cx[k], table.Y + 4, cw[k], 22), Look.Secondary, (k == 1 || k == 2) ? TextFormatFlags.Right : TextFormatFlags.Left);
+                    Look.Draw(g, heads[k], head, new Rectangle(cx[k], table.Y + 3, cw[k], 22), Look.Secondary, k >= 2 ? TextFormatFlags.Right : TextFormatFlags.Left);
             }
-            int rowsShown = Math.Min(6, st.Characters.Count);
+            var rows = board.Leaders(ShowWeek);
+            var shown = rows.Take(8).ToList();
+            if (mine != null && mine.Rank > 8) { shown = rows.Take(7).ToList(); shown.Add(mine); }
+            int most = rows.Count > 0 ? Math.Max(1, rows[0].Kills) : 1;
             using (var name = new Font("Segoe UI", 10, FontStyle.Bold)) using (var cell = new Font("Segoe UI", 10)) using (var pen = new Pen(Look.Line)) {
-                for (int k = 0; k < rowsShown; k++) {
-                    var c = st.Characters[k]; int y = table.Y + 28 + k * 30;
-                    g.DrawLine(pen, table.X + 1, y, table.Right - 2, y);
-                    Look.Draw(g, (k + 1) + "  " + Look.Name(c.Name), name, new Rectangle(cx[0], y, cw[0], 30), Look.Text, TextFormatFlags.Left);
-                    Look.Draw(g, Look.N(c.Kills), name, new Rectangle(cx[1], y, cw[1], 30), Look.Highlight, TextFormatFlags.Right);
-                    Look.Draw(g, Look.N(c.Unique), cell, new Rectangle(cx[2], y, cw[2], 30), Look.Text, TextFormatFlags.Right);
-                    Look.Draw(g, c.TopZone, cell, new Rectangle(cx[3] + 14, y, cw[3] - 14, 30), Look.Text, TextFormatFlags.Left);
-                    Look.Draw(g, Look.Ago(c.LastKill), cell, new Rectangle(cx[4], y, cw[4], 30), Look.Muted, TextFormatFlags.Left);
+                for (int k = 0; k < shown.Count; k++) {
+                    var c = shown[k]; int y = table.Y + 26 + k * 28;
+                    if (c.Rank == 1) Look.Box(g, new Rectangle(table.X + 2, y + 1, table.Width - 4, 27), Look.GoldDark, Color.Empty, 5);
+                    else if (c.IsYou) Look.Box(g, new Rectangle(table.X + 2, y + 1, table.Width - 4, 27), Look.Raised, Color.Empty, 5);
+                    else g.DrawLine(pen, table.X + 1, y, table.Right - 2, y);
+                    Look.Badge(g, new Rectangle(cx[0], y + 4, 26, 20), c.Rank);
+                    Look.Draw(g, Look.Name(c.Name) + (c.IsYou ? "  (you)" : ""), name, new Rectangle(cx[1], y, cw[1], 28), c.Rank == 1 ? Look.Gold : Look.Text, TextFormatFlags.Left);
+                    Look.Bar(g, new Rectangle(cx[2], y + 13, cw[2] - 58, 4), c.Kills / (float)most);
+                    Look.Draw(g, Look.N(c.Kills), name, new Rectangle(cx[2] + cw[2] - 54, y, 54, 28), Look.Highlight, TextFormatFlags.Right);
+                    Look.Draw(g, Look.N(c.Unique), cell, new Rectangle(cx[3], y, cw[3], 28), Look.Text, TextFormatFlags.Right);
+                    Look.Draw(g, c.KD, cell, new Rectangle(cx[4], y, cw[4], 28), Look.Text, TextFormatFlags.Right);
+                    Look.Draw(g, c.Streak > 0 ? Look.N(c.Streak) : "—", cell, new Rectangle(cx[5], y, cw[5], 28), Look.Text, TextFormatFlags.Right);
                 }
                 using (var f = new Font("Segoe UI", 9)) {
-                    if (st.Characters.Count == 0)
-                        Look.Draw(g, ShowWeek ? "No kills yet this week." : "No kills recorded yet.", f, new Rectangle(cx[0], table.Y + 40, 400, 30), Look.Muted, TextFormatFlags.Left);
-                    else if (st.Characters.Count > rowsShown)
-                        Look.Draw(g, "+" + (st.Characters.Count - rowsShown) + " more characters", f, new Rectangle(cx[0], table.Bottom - 24, 300, 20), Look.Muted, TextFormatFlags.Left);
-                    if (!ShowWeek && st.LegacyKills > 0)
-                        Look.Draw(g, Look.N(st.LegacyKills) + " older kills have no date or character, so they count in the total only.", f,
-                            new Rectangle(cx[0], table.Bottom - 24, table.Width - 24, 20), Look.Muted, TextFormatFlags.Right);
+                    if (shown.Count == 0)
+                        Look.Draw(g, ShowWeek ? "No one on the board yet this week." : "No one on the board yet.", f, new Rectangle(cx[1], table.Y + 40, 400, 30), Look.Muted, TextFormatFlags.Left);
+                    else if (rows.Count > shown.Count)
+                        Look.Draw(g, "+" + (board.Players(ShowWeek) - shown.Count) + " more players", f, new Rectangle(cx[1], table.Bottom - 22, 300, 20), Look.Muted, TextFormatFlags.Left);
                 }
             }
 
-            // Highlights.
+            // My highlights.
             var cards = new List<string[]>();
-            cards.Add(new[] { ShowWeek ? "LONGEST STREAK" : "LONGEST STREAK (LAST 2 WEEKS)", st.BestStreak > 0 ? st.BestStreak + " kills without dying" : "—" });
-            cards.Add(new[] { "FAVORITE TARGET", st.FavoriteTarget != "" ? Look.Name(st.FavoriteTarget) + " · killed " + st.FavoriteTargetKills + " times" : "—" });
-            cards.Add(new[] { "BEST DAY", st.BestDay != "" ? st.BestDay + " · " + st.BestDayKills + " kills" : "—" });
-            cards.Add(new[] { "HOT ZONE", st.TopZone != "" ? st.TopZone + " · " + st.TopZoneKills + " kills" : "—" });
-            int hw = (Width - 32 - 8) / 2;
-            using (var label = new Font("Segoe UI", 8, FontStyle.Bold)) using (var value = new Font("Segoe UI", 10, FontStyle.Bold))
+            cards.Add(new[] { "MY LONGEST STREAK", st.BestStreak > 0 ? st.BestStreak + " kills, no deaths" : "—" });
+            cards.Add(new[] { "MY FAVORITE TARGET", st.FavoriteTarget != "" ? Look.Name(st.FavoriteTarget) + " ×" + st.FavoriteTargetKills : "—" });
+            cards.Add(new[] { "MY BEST DAY", st.BestDay != "" ? st.BestDay + " · " + st.BestDayKills : "—" });
+            cards.Add(new[] { "MY HOT ZONE", st.TopZone != "" ? st.TopZone + " · " + st.TopZoneKills : "—" });
+            int hw = (Width - 32 - 3 * 8) / 4;
+            using (var label = new Font("Segoe UI", 7.5f, FontStyle.Bold)) using (var value = new Font("Segoe UI", 9, FontStyle.Bold))
                 for (int k = 0; k < cards.Count; k++) {
-                    var r = new Rectangle(16 + (k % 2) * (hw + 8), 378 + (k / 2) * 58, hw, 50);
+                    var r = new Rectangle(16 + k * (hw + 8), 418, hw, 50);
                     Look.Box(g, r, Look.Raised, Color.Empty, 7);
-                    Look.Draw(g, cards[k][0], label, new Rectangle(r.X + 12, r.Y + 5, r.Width - 20, 18), Look.Secondary, TextFormatFlags.Left);
-                    Look.Draw(g, cards[k][1], value, new Rectangle(r.X + 12, r.Y + 22, r.Width - 20, 24), Look.Text, TextFormatFlags.Left);
+                    Look.Draw(g, cards[k][0], label, new Rectangle(r.X + 10, r.Y + 5, r.Width - 16, 16), Look.Secondary, TextFormatFlags.Left);
+                    Look.Draw(g, cards[k][1], value, new Rectangle(r.X + 10, r.Y + 22, r.Width - 16, 24), Look.Text, TextFormatFlags.Left);
                 }
-            using (var f = new Font("Segoe UI", 8.5f)) {
-                string note = "Your own VoidMark data, read from WoW on this PC. Nothing is uploaded.";
-                if (!st.DeathsKnown) note = "No all-time K/D: deaths are only kept for 2 weeks. Read from this PC, nothing uploaded.";
-                Look.Draw(g, note, f, new Rectangle(18, Height - 24, Width - 36, 20), Look.Muted, TextFormatFlags.Left);
-            }
+            using (var f = new Font("Segoe UI", 8.5f)) Look.Draw(g, board.Status(ShowWeek), f, new Rectangle(18, Height - 44, Width - 36, 20), Look.Muted, TextFormatFlags.Left);
+            if (!ShowWeek && st.LegacyKills > 0)
+                using (var f = new Font("Segoe UI", 8.5f)) Look.Draw(g, "My all-time kills include " + Look.N(st.LegacyKills) + " older kills that have no date. Deaths are kept 2 weeks, so no all-time K/D.", f, new Rectangle(18, Height - 24, Width - 36, 20), Look.Muted, TextFormatFlags.Left);
         }
     }
 
@@ -627,13 +784,17 @@ namespace Warpath.KillBoard {
         public readonly KillCard Card;
         public readonly BoardPanel Panel;
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer();
-        string folder = "";
-        DateTime lastStamp = DateTime.MinValue;
+        string folder = "", endpoint = "", installId = "", settingsPath = "";
+        DateTime lastStamp = DateTime.MinValue, lastFetch = DateTime.MinValue, lastPost = DateTime.MinValue;
+        string lastPosted = "";
         int loading;
         public KillData Data;
         public Stats Week, AllTime;
+        public SharedBoard Shared;
+        public string SharedError = "";
         public string Message = "Reading your VoidMark data…";
-        bool visible;
+        public bool Sharing = true;
+        bool visible, leavePending;
 
         public static Board Attach(Form form) { return new Board(form); }
 
@@ -648,9 +809,25 @@ namespace Warpath.KillBoard {
             form.FormClosed += delegate { watch.Stop(); watch.Dispose(); };
         }
 
+        // endpoint: the Warpath server (analytics-endpoint.txt); empty keeps the board on this PC only.
+        // id: this Warpath's random install id. settingsFolder: where "I'm on the board" is remembered.
+        public void Configure(string serverUrl, string id, string settingsFolder) {
+            endpoint = (serverUrl ?? "").Trim().TrimEnd('/');
+            if (!endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !endpoint.StartsWith("http://127.0.0.1:", StringComparison.Ordinal)) endpoint = "";
+            installId = (id ?? "").Trim().ToLowerInvariant();
+            settingsPath = string.IsNullOrEmpty(settingsFolder) ? "" : Path.Combine(settingsFolder, "killboard.txt");
+            try { if (settingsPath != "" && File.Exists(settingsPath)) Sharing = File.ReadAllText(settingsPath).Trim() != "hidden"; } catch { }
+            Panel.Sync();
+        }
+
+        public void SetSharing(bool value) {
+            Sharing = value; lastPosted = ""; leavePending = !value;
+            try { if (settingsPath != "") { Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)); File.WriteAllText(settingsPath, value ? "shown" : "hidden"); } } catch { }
+            Panel.Sync(); Reload(true);
+        }
+
         public bool Visible { get { return visible; } }
 
-        // Shown only for WoW Forever once setup is done.
         public void SetVisible(bool value) {
             visible = value; Card.Visible = value;
             if (!value) Panel.Visible = false;
@@ -671,22 +848,79 @@ namespace Warpath.KillBoard {
             if (Panel.Visible) { Panel.BringToFront(); Panel.Focus(); Reload(true); } else if (Card.Visible) Card.Open.Focus();
         }
 
+        // ---- what the views show
+
+        // The name you play under: the character with the most kills, "First Last".
+        public string PlayerName {
+            get { var a = AllTime; return a != null && a.Characters.Count > 0 ? Look.Name(a.Characters[0].Name).Trim() : ""; }
+        }
+
+        Entry Local(bool week) {
+            var st = week ? Week : AllTime;
+            if (st == null) return null;
+            return new Entry { Rank = 1, Name = PlayerName == "" ? "You" : PlayerName, Kills = week ? st.Kills : st.TotalKills, Unique = st.Unique,
+                Streak = st.BestStreak, Deaths = st.DeathsKnown ? st.Deaths : -1, IsYou = true };
+        }
+
+        bool SharedFresh(bool week) {
+            if (Shared == null) return false;
+            return !week || Shared.WeekOf == "" || Week == null || Shared.WeekOf == Stats.UnixToUtcDate(Week.Start);
+        }
+
+        public List<Entry> Leaders(bool week) {
+            if (SharedFresh(week)) {
+                var list = week ? Shared.Week : Shared.AllTime;
+                if (list.Count > 0 || !Sharing) return list;
+            }
+            var me = Local(week);
+            return me == null ? new List<Entry>() : new List<Entry> { me };
+        }
+
+        public Entry Me(bool week) {
+            if (SharedFresh(week)) {
+                var m = week ? Shared.MeWeek : Shared.MeAll;
+                if (m != null) {
+                    // Your own numbers are always the newest ones on this PC.
+                    var local = Local(week);
+                    if (local != null) { m.Kills = local.Kills; m.Unique = local.Unique; m.Streak = local.Streak; m.Deaths = local.Deaths; }
+                    return m;
+                }
+                if (!Sharing) return null;
+            }
+            return Local(week);
+        }
+
+        public int Players(bool week) {
+            if (SharedFresh(week)) { int n = week ? Shared.PlayersWeek : Shared.PlayersAll; if (n > 0) return n; }
+            return Leaders(week).Count;
+        }
+
+        public string Status(bool week) {
+            if (endpoint == "") return "Only you for now: the shared board isn't set up in this copy of Warpath.";
+            if (Shared == null) return SharedError != "" ? "Can't reach the shared board right now (" + SharedError + "). Showing only you." : "Loading the shared board…";
+            string who = Sharing ? "Your numbers come from WoW on this PC." : "You're hidden: your numbers stay on this PC.";
+            return "Shared board updated " + Shared.FetchedAt.ToString("t", CultureInfo.CurrentCulture) + ". " + who;
+        }
+
+        // ---- loading
+
         DateTime Stamp() {
             var newest = DateTime.MinValue;
             try { foreach (var f in KillData.Files(folder)) { var t = File.GetLastWriteTimeUtc(f); if (t > newest) newest = t; } } catch { }
             return newest;
         }
 
-        // Re-reads the saved data when WoW has written it since the last read (or always when forced).
+        // Re-reads the saved data when WoW has written it since the last read (or always when forced),
+        // then posts your numbers and reads the shared board.
         public void Reload(bool force) {
             string path = folder;
             if (path == "" || Interlocked.CompareExchange(ref loading, 1, 0) != 0) return;
             ThreadPool.QueueUserWorkItem(delegate {
                 KillData data = null; Stats w = null, a = null; string message = null; DateTime stamp = DateTime.MinValue;
-                bool skip = false;
+                bool skipLocal = false;
                 try {
                     stamp = Stamp();
-                    if (!force && stamp == lastStamp && Data != null) skip = true;
+                    if (!force && stamp == lastStamp && Data != null) skipLocal = true;
                     else if (stamp == DateTime.MinValue) message = "No VoidMark Forever data found for this WoW folder yet. Play with VoidMark Forever turned on, then /reload or log out.";
                     else {
                         data = KillData.Load(path);
@@ -699,21 +933,75 @@ namespace Warpath.KillBoard {
                 } catch (Exception ex) {
                     message = "Couldn't read your VoidMark data. Details are in warpath.log."; Log("Kill Board: " + ex);
                 }
+                SharedBoard shared = null; string sharedError = null;
                 try {
-                    if (!skip && form.IsHandleCreated && !form.IsDisposed)
-                        form.BeginInvoke((MethodInvoker)delegate {
-                            if (path != folder) return;
-                            lastStamp = stamp; Message = message;
-                            if (data != null) { Data = data; Week = w; AllTime = a; }
-                            Repaint();
-                        });
-                    else if (!skip && !form.IsHandleCreated) {
-                        lastStamp = stamp; Message = message;
-                        if (data != null) { Data = data; Week = w; AllTime = a; }
+                    var weekStats = w ?? Week; var allStats = a ?? AllTime;
+                    if (endpoint != "" && installId != "") {
+                        if (leavePending) { Send("/v1/killboard/leave", "{\"installId\":" + Json.Quote(installId) + "}"); leavePending = false; }
+                        string name = allStats != null && allStats.Characters.Count > 0 ? Look.Name(allStats.Characters[0].Name).Trim() : "";
+                        if (Sharing && weekStats != null && allStats != null && name != "") {
+                            string body = PostBody(name, weekStats, allStats);
+                            if (body != lastPosted || (DateTime.UtcNow - lastPost).TotalMinutes > 30) {
+                                Send("/v1/killboard", body); lastPosted = body; lastPost = DateTime.UtcNow;
+                                lastFetch = DateTime.MinValue;
+                            }
+                        }
+                        if (force || (DateTime.UtcNow - lastFetch).TotalSeconds > 110) {
+                            string text = Get("/v1/killboard?me=" + Uri.EscapeDataString(installId));
+                            shared = SharedBoard.FromJson(text);
+                            if (shared == null) sharedError = "unexpected answer";
+                            lastFetch = DateTime.UtcNow;
+                        }
                     }
+                } catch (Exception ex) {
+                    sharedError = ex is WebException ? "offline" : "error"; Log("Kill Board server: " + ex.Message);
+                    lastFetch = DateTime.UtcNow;
+                }
+                try {
+                    MethodInvoker apply = delegate {
+                        if (path != folder) return;
+                        if (!skipLocal) { lastStamp = stamp; Message = message; if (data != null) { Data = data; Week = w; AllTime = a; } }
+                        if (shared != null) { Shared = shared; SharedError = ""; }
+                        else if (sharedError != null) SharedError = sharedError;
+                        Repaint();
+                    };
+                    if (form.IsHandleCreated && !form.IsDisposed) form.BeginInvoke(apply); else apply();
                 } catch { }
                 finally { Interlocked.Exchange(ref loading, 0); }
             });
+        }
+
+        static string StatsJson(Stats s, bool week) {
+            var inv = CultureInfo.InvariantCulture;
+            return "{\"kills\":" + (week ? s.Kills : s.TotalKills).ToString(inv) + ",\"unique\":" + Math.Min(s.Unique, week ? s.Kills : s.TotalKills).ToString(inv) +
+                ",\"deaths\":" + (s.DeathsKnown ? s.Deaths.ToString(inv) : "null") + ",\"streak\":" + Math.Min(s.BestStreak, week ? s.Kills : s.TotalKills).ToString(inv) +
+                ",\"zone\":" + Json.Quote(s.TopZone) + "}";
+        }
+
+        string PostBody(string name, Stats week, Stats all) {
+            return "{\"installId\":" + Json.Quote(installId) + ",\"name\":" + Json.Quote(name) + ",\"weekOf\":" + Json.Quote(Stats.UnixToUtcDate(week.Start)) +
+                ",\"week\":" + StatsJson(week, true) + ",\"allTime\":" + StatsJson(all, false) + "}";
+        }
+
+        HttpWebRequest Request(string path) {
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } // TLS 1.2
+            var req = (HttpWebRequest)WebRequest.Create(endpoint + path);
+            req.UserAgent = "VoidMark-Warpath"; req.Timeout = 12000; req.ReadWriteTimeout = 12000;
+            return req;
+        }
+
+        static string Read(HttpWebRequest req) {
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
+        }
+
+        string Get(string path) { var req = Request(path); req.Method = "GET"; return Read(req); }
+
+        string Send(string path, string body) {
+            var req = Request(path); req.Method = "POST"; req.ContentType = "application/json";
+            var bytes = Encoding.UTF8.GetBytes(body); req.ContentLength = bytes.Length;
+            using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+            return Read(req);
         }
 
         void Repaint() { Card.Invalidate(); Panel.Invalidate(); }

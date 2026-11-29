@@ -99,6 +99,12 @@ try {
         try {
             if(-not ('Warpath.KillBoard.Board' -as [type])){Add-Type -Path $killBoardFile -ReferencedAssemblies 'System.Windows.Forms','System.Drawing','System.Core' -ErrorAction Stop}
             $script:killBoard=[Warpath.KillBoard.Board]::Attach($form)
+            # The shared board lives on the same server as the statistics; your place on it is this
+            # Warpath's random install id. "I'm on the board" is remembered in killboard.txt.
+            $boardEndpoint='';$endpointFile=Join-Path $root 'analytics-endpoint.txt'
+            if([IO.File]::Exists($endpointFile)){$boardEndpoint=[IO.File]::ReadAllText($endpointFile).Trim()}
+            $boardId=if($script:analytics){[string]$script:analytics.installId}else{''}
+            $script:killBoard.Configure($boardEndpoint,$boardId,(Join-Path $env:APPDATA 'VoidMarkWarpath'))
         } catch {Write-WarpathLog ('Kill Board: '+(Format-WarpathError $_));$script:killBoard=$null}
     }
     # Once the game and folder are set, steps 1 and 2 fold into one line ("Change" opens them again
