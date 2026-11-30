@@ -415,6 +415,14 @@ if($env:WARPATH_TEST_SERVER) {
     }
 }
 
+# Warpath's self-update unpacks this whole repo with Expand-SafeArchive, which refuses any path
+# with a WTF or SavedVariables folder. A Kill Board test fixture in such a folder made every
+# self-update fail from 3.12.0 to 3.14.2 (stuck around 40-50%). Keep test WoW trees in temp folders.
+Test-Case 'the repo has no WTF or SavedVariables folders, so self-update can unpack it' {
+    $bad=@(Get-ChildItem -LiteralPath $repo -Recurse -Force -Directory | Where-Object {$_.FullName -notmatch '[\\/]\.git([\\/]|$)' -and $_.Name.TrimEnd(' ','.') -in @('WTF','SavedVariables')})
+    if($bad.Count){throw ('blocked folder in repo: '+$bad[0].FullName)}
+}
+
 $env:APPDATA=$realAppData
 try{Remove-Item -LiteralPath $sandbox -Recurse -Force}catch{}
 Write-Host ('{0} passed, {1} failed' -f $script:passed,$script:failed.Count)

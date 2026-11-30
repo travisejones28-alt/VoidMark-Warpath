@@ -1,10 +1,18 @@
 ﻿# VoidMark Warpath Kill Board tests. No dependencies: Windows PowerShell 5.1 or PowerShell 7 on Windows.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\KillBoard-Tests.ps1
-# Fixture: tests\fixtures\killboard is a disposable WoW layout (WTF\Account\*\SavedVariables\
-# VoidMarkForever.lua for two accounts) made by tests\fixtures\make-killboard-fixture.py.
+# Fixture: tests\fixtures\killboard-accounts\<ACCOUNT>.lua (VoidMarkForever.lua for two accounts, made by
+# tests\fixtures\make-killboard-fixture.py). The WoW layout (WTF\Account\*\SavedVariables) is built in a
+# temp folder here: the repo must never hold a WTF or SavedVariables folder, because Warpath's self-update
+# refuses any download containing one (that broke updates from 3.12.0 to 3.14.2).
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
-$fixture=Join-Path (Join-Path $PSScriptRoot 'fixtures') 'killboard'
+$fixture=Join-Path ([IO.Path]::GetTempPath()) ('vmw-killboard-'+[guid]::NewGuid().ToString('N'))
+foreach($acct in @('ACCOUNT1','ACCOUNT2','EMPTYACC')) {
+    $sv=[IO.Path]::Combine($fixture,'WTF','Account',$acct,'SavedVariables');[IO.Directory]::CreateDirectory($sv)|Out-Null
+    $src=[IO.Path]::Combine($PSScriptRoot,'fixtures','killboard-accounts',$acct+'.lua')
+    if([IO.File]::Exists($src)){[IO.File]::Copy($src,(Join-Path $sv 'VoidMarkForever.lua'))}
+}
+[IO.Directory]::CreateDirectory([IO.Path]::Combine($fixture,'Interface','AddOns'))|Out-Null
 if(-not ('Warpath.KillBoard.KillData' -as [type])) {
     $refs=if($PSVersionTable.PSEdition -eq 'Core'){@('System.Windows.Forms','System.Drawing','System.Drawing.Primitives','System.Linq','System.Collections','System.Runtime','System.ComponentModel.Primitives','System.Threading.ThreadPool','System.Text.Encoding.Extensions')}else{@('System.Windows.Forms','System.Drawing','System.Core')}
     Add-Type -Path (Join-Path $repo 'Warpath.KillBoard.cs') -ReferencedAssemblies $refs
@@ -88,6 +96,7 @@ Test-Case 'shared board answer: ranks, you, unknown deaths' {
     Assert-Equal 2 $b.MeWeek.Rank 'my rank'
     Assert-Equal $null ([Warpath.KillBoard.SharedBoard]::FromJson('{"ok":false}')) 'error answer'
 }
+try{[IO.Directory]::Delete($fixture,$true)}catch{}
 Write-Host ''
 if($script:failed.Count){Write-Host ($script:failed.Count.ToString()+' failed, '+$script:passed+' passed') -ForegroundColor Red;exit 1}
 Write-Host ('All '+$script:passed+' Kill Board tests passed') -ForegroundColor Green
