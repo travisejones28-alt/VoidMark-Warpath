@@ -13,7 +13,7 @@ $script:WarpathOwnerFiles = @('Owner-Catalog-Editor.ps1','Warpath.Editor.ps1','L
 function Get-WarpathEntries {
     @(
         @{game='WoW Forever';name='VoidMark Forever';repo='VoidMark-Forever';addon='VoidMarkForever';description='Your world PvP tools and history.'},
-        @{game='WoW Forever';name='VoidMark Market';repo='VoidMark-Market';addon='VoidMarkMarket';description='Auction prices, shopping and selling.'},
+        @{game='WoW Forever';name='VoidMark Market';repo='VoidMark-Market';addon='VoidMarkMarket';description='Price checks, sniper and flip ledger. Needs Auctionator.'},
         @{game='WoW Forever';name='VoidMark Nexus';repo='VoidMark-Nexus';addon='VoidMarkNexus';description='Gathering nodes, professions and routes.'},
         @{game='WoW Forever';name='VoidMark Mini-Map';repo='VoidMark-Mini-Map';addon='VoidMarkMiniMap';description='A cleaner map for your adventures.'},
         @{game='WoW Forever';name='VoidMark Debug';repo='VoidMark-Debug';addon='VoidMarkDebug';description='Keep addon errors in one place.'},
