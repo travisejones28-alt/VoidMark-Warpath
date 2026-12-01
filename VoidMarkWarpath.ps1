@@ -25,6 +25,17 @@ try {
     $script:backupOn=$false;$script:backupJob=$null;$script:backupBase='';$script:pendingInstall=$null;$script:backgroundBackup=$true
     $backupFile=Join-Path $root 'Warpath.Backup.ps1'
     if([IO.File]::Exists($backupFile)){try{. $backupFile;$script:backupOn=$true}catch{Write-WarpathLog ('Backup load: '+$_)}}
+    # Price feed (3.15.0): copies VoidMark Market prices between the WoW accounts on this PC.
+    # Checked when Warpath opens and every 30 s while it's open. Any failure only stops the feed.
+    $script:priceFeedOn=$false;$script:priceFeedState=@{};$script:priceFeedAt=[datetime]::MinValue
+    $priceFeedFile=Join-Path $root 'Warpath.PriceFeed.ps1'
+    if([IO.File]::Exists($priceFeedFile)){try{. $priceFeedFile;$script:priceFeedOn=$true}catch{Write-WarpathLog ('Price feed load: '+$_)}}
+    function Invoke-PriceFeedCheck {
+        if(-not $script:priceFeedOn){return}
+        if(((Get-Date)-$script:priceFeedAt).TotalSeconds -lt 30){return}
+        $script:priceFeedAt=Get-Date
+        try{$r=Update-PriceFeed ([string]$script:paths['WoW Forever']) $script:priceFeedState;if($r){Write-WarpathLog $r}}catch{Write-WarpathLog ('Price feed: '+$_)}
+    }
     $ownerKey=Join-Path (Join-Path $env:APPDATA 'VoidMarkWarpath') 'owner.key'
     function Get-OwnerKeyText {'VoidMark-owner|'+$env:USERNAME+'|'+$env:COMPUTERNAME}
     function Save-OwnerKey {
@@ -568,6 +579,7 @@ try {
     }
     $poll=New-Object Windows.Forms.Timer;$poll.Interval=80
     $poll.Add_Tick({
+        Invoke-PriceFeedCheck
         if($script:analyticsJob){Complete-AnalyticsJob}
         if($script:backupJob){Complete-BackupJob}
         if(-not $script:job){return}

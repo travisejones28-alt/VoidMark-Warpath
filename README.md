@@ -27,6 +27,25 @@ unchecked. It does not reinstall addons whose recorded hash is already current.
 An empty list means the owner has not shared addons for this game. It does not
 mean your computer is broken. Missing, invalid or empty catalogs share nothing.
 
+## VoidMark Market price feed (3.15.0+)
+
+If you play VoidMark Market on **two or more WoW accounts on this PC**, Warpath shares their
+prices: any character gets the other accounts' latest prices at its next login or `/reload`.
+Characters on the same account already share prices, so one account needs nothing.
+
+- VoidMark Market (1.26.0+) saves each account's own latest prices when you log out or `/reload`.
+- Warpath copies them into the small **VoidMark Price Feed** addon (`Interface\AddOns\VoidMarkPriceFeed`)
+  that every account loads. It checks when Warpath opens, every 30 seconds while it's open, and
+  in the hourly background task. Nothing else keeps running.
+- Market only takes prices that are newer than what it already has. The in-game bank sync keeps
+  working as before for live updates.
+- **First time:** restart WoW fully once after the folder appears, so the game sees the new addon.
+  After that a `/reload` is enough.
+- Read-only on your saved data (WTF); the only thing it writes is the `VoidMarkPriceFeed` folder.
+  The file it writes is plain data: every value is checked before it is written.
+
+Tests: `powershell -NoProfile -ExecutionPolicy Bypass -File tests\PriceFeed-Tests.ps1`
+
 ## Saved-data backups (3.7.0+)
 
 Warpath backs up your WoW **saved data and setup** for every account and character:

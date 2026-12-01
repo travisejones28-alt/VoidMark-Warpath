@@ -10,3 +10,12 @@ try {
     $result=Invoke-WtfScheduledBackup
     if($result -notin @('nothing new','WoW is running','turned off')){Write-WarpathLog ('Background backup: '+$result)}
 } catch {Write-WarpathLog ('Background backup failed: '+$_)}
+# Price feed (3.15.0): also runs while WoW is open (it only writes the VoidMarkPriceFeed addon
+# folder, which WoW reads at the next login or /reload).
+try {
+    . (Join-Path $PSScriptRoot 'Warpath.PriceFeed.ps1')
+    $feedCfg=$null;$feedSettings=Join-Path (Join-Path $env:APPDATA 'VoidMarkWarpath') 'settings.json'
+    if([IO.File]::Exists($feedSettings)){$feedCfg=[IO.File]::ReadAllText($feedSettings)|ConvertFrom-Json}
+    $feedResult=Update-PriceFeed (Get-PriceFeedAddOns $feedCfg) @{}
+    if($feedResult){Write-WarpathLog ('Background '+$feedResult)}
+} catch {Write-WarpathLog ('Background price feed failed: '+$_)}
